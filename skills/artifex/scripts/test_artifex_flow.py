@@ -1337,6 +1337,12 @@ class CodexSessionTests(unittest.TestCase):
                 self.assertIn(self.authorization["response"], action["prompt"])
                 self.assertIn(action["result_path"], action["prompt"])
                 self.assertIn("no further writes", action["prompt"])
+                if phase in ("P5", "P6"):
+                    self.assertEqual(action["long_waits"], af.LONG_WAIT_RULE)
+                    self.assertIn("Long waits: One stage per run.", action["prompt"])
+                else:
+                    self.assertNotIn("long_waits", action)
+                    self.assertNotIn("Long waits:", action["prompt"])
                 self.cli("event", "started", "--run-id", action["run_id"], "--agent", phase + "-thread")
                 report = self.mdir / (phase + ".md")
                 report.write_text("Evidence", encoding="utf-8")
@@ -1742,6 +1748,46 @@ class EvidenceDirTests(unittest.TestCase):
         sim.to_review_pass()
         p5, = sim.spawned()
         self.assertEqual(p5["evidence_dir"], f"evidence/{p5['run_id']}")
+
+
+class StageEndTests(unittest.TestCase):
+    """A worker ends its run at a long hold; the umbrella starts a fresh one with existing events."""
+
+    def stage_end(self, sim, run):
+        sim.result(run["run_id"], "blocked", summary=f"stage end: dump copy; ledger evidence/{run['run_id']}/ledger.md")
+        self.assertEqual(sim.kinds()[-1], "blocked")
+        self.assertEqual(sim.step()[0]["action"], "halted")
+        sim.apply({"type": "resume", "note": "dump copy finished"})
+
+    def test_p5_stage_end_resumes_as_a_new_run(self):
+        sim = Sim()
+        sim.to_review_pass()
+        first, = sim.spawned()
+        self.assertEqual(first["long_waits"], af.LONG_WAIT_RULE)
+        self.stage_end(sim, first)
+        second, = sim.spawned()
+        self.assertEqual(second["phase"], "P5")
+        self.assertNotEqual(second["run_id"], first["run_id"])
+        self.assertEqual(second["inputs"]["scenarios"], first["inputs"]["scenarios"])
+
+    def test_p6_stage_end_needs_the_trigger_recorded_again(self):
+        sim = Sim(auto=(), manual=("V2",))
+        sim.to_review_pass()
+        sim.apply({"type": "trigger_p6"})
+        first, = sim.spawned()
+        self.stage_end(sim, first)
+        self.assertEqual(sim.spawned(), [])
+        sim.apply({"type": "trigger_p6"})
+        second, = sim.spawned()
+        self.assertEqual((second["phase"], second["inputs"]["scenarios"]), ("P6", first["inputs"]["scenarios"]))
+
+    def test_p3_and_p4_spawns_carry_no_long_wait_rule(self):
+        sim = Sim()
+        p3, = sim.spawned()
+        self.assertNotIn("long_waits", p3)
+        sim.result(p3["run_id"], head=sha(1), push="initial")
+        p4, = sim.spawned()
+        self.assertNotIn("long_waits", p4)
 
 
 class RunCategoryTests(unittest.TestCase):
