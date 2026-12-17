@@ -3,7 +3,10 @@
 
 Usage:
     python aggregate_findings.py <dir-of-reviewer-json> \
-        [--json-out aggregated.json] [--md-out findings.md]
+        [--json-out aggregated.json] [--md-out findings.md] [--posts-out posts.json]
+
+--posts-out writes one PR comment per finding: the rendered finding without its
+Anchor line, plus the file and line to post it under.
 
 Each *.json file in <dir> is one reviewer's response, matching the schema in
 references/reviewer-prompts.md. Files may contain a bare JSON object or a
@@ -376,7 +379,7 @@ def anchor(finding: dict) -> str:
     return f"`{file}`, line {line}" if line is not None else f"`{file}`"
 
 
-def render_finding(finding: dict) -> str:
+def render_finding(finding: dict, with_anchor: bool = True) -> str:
     fid = finding["display_id"]
     title = finding.get("title", "(untitled)")
     cost = finding.get("cost_to_address")
@@ -386,13 +389,29 @@ def render_finding(finding: dict) -> str:
         f"**Ask type:** {(finding.get('ask_type') or '?').strip()}",
         f"**Cost to address:** {cost.capitalize() if cost else '?'}",
     ])
-    parts = [f"### [{fid}] {title}", "", f"**Anchor:** {anchor(finding)}  ", meta]
+    # On the PR the comment sits on the anchor itself, so repeating it is noise.
+    head = [f"**Anchor:** {anchor(finding)}  "] if with_anchor else []
+    parts = [f"### [{fid}] {title}", "", *head, meta]
     for label, field in (("Finding", "finding"), ("Impact", "impact"),
                          ("Ask", "ask"), ("Done when", "done_when")):
         value = (finding.get(field) or "").strip()
         if value:
             parts += ["", f"**{label}:** {value}"]
     return "\n".join(parts)
+
+
+def render_posts(findings: list[dict]) -> list[dict]:
+    return [
+        {
+            "id": f["display_id"],
+            "title": f.get("title", "(untitled)"),
+            "file": (f.get("file") or "").replace("\\", "/") or None,
+            "line": f.get("line"),
+            "blocks_merge": f.get("action_class") == "blocks-merge",
+            "body": render_finding(f, with_anchor=False),
+        }
+        for f in findings
+    ]
 
 
 def render_index(findings: list[dict]) -> str:
@@ -495,10 +514,12 @@ def main() -> int:
     parser.add_argument("input_dir", help="Directory of reviewer *.json files")
     parser.add_argument("--json-out", help="Where to write aggregated.json")
     parser.add_argument("--md-out", help="Where to write the rendered findings body")
+    parser.add_argument("--posts-out", help="Where to write one PR comment per finding")
     args = parser.parse_args()
 
     input_dir = Path(args.input_dir).resolve()
-    output_paths = {Path(path).resolve() for path in (args.json_out, args.md_out) if path}
+    output_paths = {Path(path).resolve() for path in (args.json_out, args.md_out, args.posts_out)
+                    if path}
     files = sorted(input_dir.glob("*.json"))
     files = [f for f in files if f.name != "aggregated.json" and f not in output_paths]
     if not files:
@@ -547,6 +568,10 @@ def main() -> int:
         Path(args.md_out).write_text(body, encoding="utf-8")
     else:
         print(body)
+    if args.posts_out:
+        Path(args.posts_out).write_text(
+            json.dumps(render_posts(merged), indent=2, ensure_ascii=False), encoding="utf-8"
+        )
 
     counts = {s: sum(1 for f in merged if f["severity"] == s) for s in SEVERITY_ORDER}
     action_counts = {

@@ -1,6 +1,6 @@
 ---
 name: pr-review-pipeline
-description: Verdict-first pull request review that says what blocks the merge, judged as if the feature is live, and what has to be in place before it is switched on. Builds a commit-accurate diff, runs two or three specialist reviewers in parallel, sets each finding's severity from a risk assessment (conditions, likelihood, consequence, propagation, recovery, cost to fix), and writes a local review document with a suggested verdict. Use when the user names a PR by id or URL, or a branch range, and wants to know "can I merge this", "what would block this PR", or "review this PR before I approve". Works with any git host, standalone or as Artifex's P4 reviewer. Writes a local file and does not post to the PR.
+description: Verdict-first pull request review that says what blocks the merge, judged as if the feature is live, and what has to be in place before it is switched on. Builds a commit-accurate diff, runs two or three specialist reviewers in parallel, sets each finding's severity from a risk assessment (conditions, likelihood, consequence, propagation, recovery, cost to fix), and writes a local review document with a suggested verdict. Use when the user names a PR by id or URL, or a branch range, and wants to know "can I merge this", "what would block this PR", or "review this PR before I approve". Works with any git host, standalone or as Artifex's P4 reviewer. Writes a local file; posts findings and votes on the PR only when the user asks, then watches the blocker threads and re-reviews until no blocker is left.
 ---
 
 # PR review pipeline
@@ -12,7 +12,7 @@ Two or three specialist reviewers read the same diff in parallel. You merge thei
 3. **Findings grouped by what the reader must do**, not by who found them or how bad they are.
 4. **A decision, not a transcript.** The review answers "can I merge" and "what do I owe before it ships", and keeps the rest as evidence.
 
-**Scope:** this writes a local review file and reports to the user. It does not post to the PR. If the user wants the findings on the PR, they copy them across, or ask explicitly and you post as a separate action.
+**Scope:** this writes a local review file and reports to the user. It posts to the PR only when the user asks (step 10), and then runs the later rounds on its own. Under Artifex (P4) it never posts or watches: the umbrella owns PR threads and review rounds.
 
 ## Setup
 
@@ -21,7 +21,7 @@ Two or three specialist reviewers read the same diff in parallel. You merge thei
 - **Project notes:** if the repo has review notes (`.review/notes.md`) or conventions in `AGENTS.md` or `CLAUDE.md`, take the parts that matter for review and pass them to the reviewers as PROJECT NOTES. Otherwise leave the section out.
 - **Requirements (optional):** acceptance criteria or specs the change must satisfy. If given, they go to the reviewers, who report each as covered, partly covered or not covered, and raise a finding for any not covered.
 - **Previous review (optional):** the path of an earlier review of this PR. If given, later rounds review only what changed since it (see step 2).
-- Track the nine steps below with a todo list.
+- Track the steps below with a todo list (step 10 only when the user asks to post).
 
 ## 1. PR source
 
@@ -83,14 +83,14 @@ Write the PR summary: four or five sentences grounded in the diff and commit mes
 
 ```bash
 # save each reviewer's JSON block as <reviewer-name>.json in a temp dir first
-python scripts/aggregate_findings.py <temp-dir> --json-out <temp-dir>/aggregated.json --md-out <temp-dir>/findings.md
+python scripts/aggregate_findings.py <temp-dir> --json-out <temp-dir>/aggregated.json --md-out <temp-dir>/findings.md --posts-out <temp-dir>/posts.json
 ```
 
 Read its warnings (missing risk answers, a missing ask or `done_when`, an invalid `cost_to_address`), fix the JSON and rerun. For duplicate findings with conflicting action classes, the script keeps the strictest class and reports the conflict for you to resolve. Every finding needs an exact line number. If a reviewer returned `null`, find the line in the pre-loaded content.
 
 The script exits with an error if zero reviewer files are usable. If only some are usable, it preserves their findings and marks the outcome as incomplete in both reports. Recover the missing reviewer output if possible. If the coverage gap remains, identify the affected reviewer and scope in the verdict and the handoff.
 
-**Keep the raw reviewer JSON.** Copy the temp folder's reviewer files to `<review-dir>/<review-file-name-without-extension>.reviewers/`, so a later check can measure which reviewer found what. Copy `aggregated.json` there too: the next round reads the findings from it.
+**Keep the raw reviewer JSON.** Copy the temp folder's reviewer files to `<review-dir>/<review-file-name-without-extension>.reviewers/`, so a later check can measure which reviewer found what. Copy `aggregated.json` and `posts.json` there too: the next round reads the findings from them.
 
 ## 7. Decide the verdict
 
@@ -103,3 +103,44 @@ Write it yourself from `references/review-template.md`, in one pass, to `<review
 ## 9. Report back
 
 In chat, result first: the verdict, the outcome line from the script, the review file path, and one line for each `blocks-merge` finding and each switch-on prerequisite. Mention any coverage gap (a reviewer's `budget_exceeded`, a truncated diff). Don't preview the other findings: they are in the file.
+
+## 10. Post and watch (only when the user asks)
+
+The user asking to post the review is the go-ahead for round 1. Later rounds post on their own.
+
+**Post.** For each entry in `posts.json`, post `body` as is under its anchor: a line comment on `file` at `line`, on the new version of the file. A finding with no line becomes a PR-level comment. Don't post the summary, the verdict or the review document. Record each blocking finding's thread id (on GitHub, the comment id; `kind: "issue"` for a PR-level comment).
+
+**Vote** under the user's own account (the authenticated CLI or MCP identity), from the findings, not the verdict label:
+
+| Findings | Azure DevOps vote | GitHub review |
+|---|---|---|
+| Any blocks-merge, conditional included | Waiting for author | Request changes |
+| Only non-blocking ones | Approved with suggestions | Approve |
+| None | Approved | Approve |
+
+GitHub has no "with suggestions" vote, and refuses a review on your own PR: say so rather than working around it.
+
+**No blockers:** stop after the vote. **Blockers:** write `<review-dir>/<review-file-name-without-extension>.watch.json` (schema in `scripts/watch_pr.py`) with the host, the PR, `round: 1`, `max_rounds: 3` and the blocker threads. Then:
+
+```bash
+python scripts/watch_pr.py sync --state <watch.json>
+python scripts/watch_pr.py poll --state <watch.json> --interval 3600   # as a background command
+```
+
+Run `poll` with `run_in_background` (or the environment's equivalent background command that notifies on exit). It checks hourly by default (the user can set another interval), stays silent, and exits only with something to act on, so the session wakes once per actionable event. Don't use a scheduled prompt, a cron job or a polling agent: those wake the session on every check. The watch ends with the session; to resume one, rerun `poll` (never `sync` first, which would mark missed replies as seen).
+
+**On wake,** read the JSON line:
+
+- `author_update`: the PR author replied on or changed the status of a blocker thread. If there are no new commits and no reply argues a finding is resolved ("will do", a question), answer any question, `sync`, and poll again: it doesn't count as a round. Otherwise run the next round:
+  1. Review incrementally against the previous review (step 2, Incremental rounds), with the author's replies on each blocker thread as input. A reply can resolve a finding by explanation.
+  2. Reply on each blocker thread: "Verified fixed in `<sha>`." or what is still missing, in one or two sentences. Leave thread status to the author.
+  3. Post new findings as in Post, with no go-ahead needed, and update the vote by the same table.
+  4. Write that round's review document (step 8) and increment `round`.
+  5. No blockers left: the vote is now Approve, or Approve with suggestions while non-blocking threads are still open. Stop watching and report.
+  6. Blockers left and `round` below `max_rounds`: update the blocker threads (drop verified ones, add new blockers), `sync`, and poll again.
+  7. Blockers left after round 3: stop watching and escalate to the user with the open blockers, their threads and what the author said. The vote stays Waiting for author.
+- `pr_closed`: stop and tell the user the PR was merged or closed.
+- `no_activity`: no author update within `--max-wait` (seven days by default). Tell the user and ask whether to keep watching.
+- `fetch_failed`: tell the user the error. Don't restart the watch until it's fixed.
+
+Report only these wakes, round results and the final vote. A check that found nothing is never reported.
