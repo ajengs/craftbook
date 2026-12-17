@@ -45,7 +45,7 @@ Header fields:
 
 Example opening:
 
-> **✅ Approve for merge into `main`.**
+> **💬 Approve with suggestions for merge into `main`.**
 > All six earlier high-severity issues are fixed. No new critical or high findings.
 > **3** test/verification gaps · **2** non-blocking · nothing blocking merge
 
@@ -95,10 +95,12 @@ The six-question risk assessment behind each severity stays in `aggregated.json`
 
 | Verdict | Criteria |
 |---|---|
-| ✅ **Approve** | No critical or high findings. Medium and below are advisory. |
-| 💬 **Approve with suggestions** | No critical findings. High findings exist but are well scoped, low risk and reasonably addressed after merge. |
-| ⏳ **Wait for author** | Critical findings, or several highs that need author clarification, a design discussion or non-trivial rework. |
+| ✅ **Approve** | No findings. |
+| 💬 **Approve with suggestions** | Nothing blocks merge, but there are findings the author should act on or explicitly accept, verification gaps included. Severity doesn't move a PR out of this row: a high that doesn't block merge lands here too. |
+| ⏳ **Wait for author** | At least one blocks-merge finding, conditional ones included. |
 | ❌ **Reject** | A fundamental design flaw, a data-safety risk (loss or corruption possible), a required migration that is missing, or a violation of core architecture principles. |
+
+The label follows the findings' action classes, not their severity, so it always matches the vote step 10 would cast: Approve ↔ Approved, Approve with suggestions ↔ Approved with suggestions, Wait for author ↔ Waiting for author. Reject has no row in the vote table: ask the user how to vote.
 
 **Mergeable is not enablement-ready.** A change can be safe to merge while switch-on still needs prerequisites outside the code: a runbook, a config check, monitoring. The verdict lists them separately. A code defect is never one of them: judged as if live, it either blocks merge or is acceptable in production.
 
