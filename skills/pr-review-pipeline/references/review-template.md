@@ -9,10 +9,10 @@ Write the file in one pass to `<review-dir>/PR-<id>-<title-slug>-<YYYY-MM-DD>.md
 ## Structure
 
 ```markdown
-## Automated PR review
+## PR review: {{PR_TITLE}}
 
-**{{PR_TITLE}}** · `{{SOURCE_BRANCH}}` → `{{TARGET_BRANCH}}` · PR {{PR_ID}} · {{DATETIME}}
-Reviewed commit: `{{HEAD_SHA}}` · Scope: {{full, or incremental since `{{PREVIOUS_SHA}}`}}
+PR [{{PR_ID}}]({{PR_URL}}) · Author **{{AUTHOR_NAME}}** · `{{SOURCE_BRANCH}}` → `{{TARGET_BRANCH}}` · {{DATETIME}}
+Reviewed commit: `{{HEAD_SHA}}` · Scope: {{full, or incremental since `{{PREVIOUS_SHA}}`}} · {{REVIEWER_ROLE}}{{IF task:}} · Task [{{TASK_ID}}]({{TASK_URL}}){{END IF}}
 
 > ## {{VERDICT_LABEL}} into `{{TARGET_BRANCH}}`
 >
@@ -32,6 +32,14 @@ Reviewed commit: `{{HEAD_SHA}}` · Scope: {{full, or incremental since `{{PREVIO
 
 <<< findings.md, verbatim: outcome line, findings index, findings grouped by blocks merge / verification gaps / non-blocking, metadata block >>>
 ```
+
+Header fields:
+
+- `PR_TITLE` is the PR's title as is, ticket prefix included: `PR review: [29W9Q9] fix: stop queue stats waiting on other tables' schema changes`.
+- `PR_URL` is the PR's web link. With only a branch range and no PR, write `Branch range` in place of the PR link.
+- `AUTHOR_NAME` is the PR author's display name.
+- `REVIEWER_ROLE` is the user's place on the PR: `Required reviewer`, `Optional reviewer`, or `Not a reviewer`. GitHub has no optional reviewers: write `Requested reviewer` or `Not a reviewer`.
+- The task is the PR's linked work item, or failing that the ticket ID in the title or branch name, with its tracker link. Leave the segment out when there is none. Don't guess a link you can't confirm.
 
 `ONE_LINE_STATE` is one sentence: what changed since any previous review, and whether earlier findings are resolved. `OUTCOME_LINE` comes from the script. `RATIONALE` is two or three sentences citing finding IDs. The **Before production enablement** line lists switch-on prerequisites: non-blocking findings whose ask is a task outside the code (a runbook rule, a config or data check, monitoring). Leave it out when there are none. Never list a code fix there.
 

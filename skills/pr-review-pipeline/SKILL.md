@@ -25,7 +25,7 @@ Two or three specialist reviewers read the same diff in parallel. You merge thei
 
 ## 1. PR source
 
-Get these however the environment offers them (a CLI, an MCP, an API, or the user pasting them): **title, description, source branch, target branch, changed file paths**. Linked work items are optional. If a field is missing, ask or derive it from git. With no PR service at all, take a branch range and use the newest commit messages as the description. From here on it is plain git.
+Get these however the environment offers them (a CLI, an MCP, an API, or the user pasting them): **title, description, source branch, target branch, changed file paths, the PR's link and author, and whether the user is a required or optional reviewer on it**. The linked work item (the task) is optional; failing one, take the ticket ID from the title or branch name. The review header shows all of these (`references/review-template.md`). If a field is missing, ask or derive it from git. With no PR service at all, take a branch range and use the newest commit messages as the description. From here on it is plain git.
 
 ## 2. Build a commit-accurate diff
 
