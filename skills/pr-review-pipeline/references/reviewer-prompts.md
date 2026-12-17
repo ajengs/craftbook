@@ -123,8 +123,8 @@ Return ONLY one JSON block, fenced with triple backticks and tagged json:
 }
 
 An empty findings array is a legitimate answer. Don't manufacture findings.
-Don't set action_class: whether a finding blocks the merge or only blocks enablement
-depends on merge context you don't have. Make "category" accurate, because it is what
+Don't set action_class or enablement_note: whether a finding blocks the merge, and
+whether its risk waits on a switched-off feature, depend on merge context you don't have. Make "category" accurate, because it is what
 the orchestrator classifies from.
 ```
 

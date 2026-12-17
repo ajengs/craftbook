@@ -69,7 +69,7 @@ class AggregateFindingsTests(unittest.TestCase):
         report = self.report()
         self.assertEqual(report["reviewers"], ["logic"])
         self.assertEqual(list(report["skipped_reviewers"]), ["tests.json"])
-        self.assertEqual(report["action_counts"]["cleanup"], 1)
+        self.assertEqual(report["action_counts"]["non-blocking"], 1)
         self.assertIn("Review incomplete", report["outcome_line"])
         self.assertNotIn("nothing blocking merge", report["outcome_line"])
         markdown = self.markdown_output.read_text(encoding="utf-8")
@@ -146,3 +146,24 @@ class AggregateFindingsTests(unittest.TestCase):
         self.assertIn("no done_when", run.stderr)
         self.assertIn("a conditional merge blocker must be classed blocks-merge", run.stderr)
         self.assertIn("cost_to_address 'huge'", run.stderr)
+
+    def test_enablement_note_renders_without_changing_class(self):
+        self.write("logic", [
+            {"title": "Failure log truncates recovery IDs", "severity": "medium",
+             "action_class": "non-blocking", "ask": "Log every ID.", "ask_type": "Code",
+             "cost_to_address": "low", "enablement_note": "Fix before V2 is switched on."},
+            {"title": "Old-round enablement item", "severity": "low",
+             "action_class": "before-enablement", "ask": "x", "ask_type": "Docs",
+             "cost_to_address": "low"},
+        ])
+        run = self.aggregate()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        report = self.report()
+        self.assertEqual(report["action_counts"], {"blocks-merge": 0, "verification": 0,
+                                                   "non-blocking": 2})
+        self.assertEqual(report["enablement_ids"], ["M1"])
+        self.assertIn("'Failure log truncates recovery IDs' is due before enablement with no "
+                      "done_when", run.stderr)
+        markdown = self.markdown_output.read_text(encoding="utf-8")
+        self.assertIn("**Before enablement:** Fix before V2 is switched on.", markdown)
+        self.assertNotIn("production enablement", markdown)

@@ -45,26 +45,28 @@ ID_PREFIX = {"critical": "C", "high": "H", "medium": "M", "low": "L", "info": "I
 # that is the question a reader actually opens the document with. Two medium
 # findings can be a production blocker and a missing test; grouping them as peers
 # forces the reader to re-derive the distinction for every entry.
-ACTION_ORDER = ["blocks-merge", "before-enablement", "verification", "cleanup"]
+ACTION_ORDER = ["blocks-merge", "verification", "non-blocking"]
 ACTION_RANK = {a: i for i, a in enumerate(ACTION_ORDER)}
+# Earlier rounds used these. "before-enablement" is gone because a feature being
+# switched off changes neither severity nor whether a finding blocks merge; it is
+# now an enablement_note on the finding.
+ACTION_ALIASES = {"cleanup": "non-blocking", "before-enablement": "non-blocking"}
 ACTION_HEADING = {
     "blocks-merge": "🚫 Blocks merge",
-    "before-enablement": "⚠️ Fix before production enablement",
     "verification": "🧪 Verification gaps",
-    "cleanup": "🧹 Cleanup (non-blocking)",
+    "non-blocking": "💬 Non-blocking",
 }
 # Short phrases for the outcome line at the top of the document.
 ACTION_PHRASE = {
     "blocks-merge": "blocking merge",
-    "before-enablement": "to fix before production enablement",
     "verification": "test/verification gaps",
-    "cleanup": "cleanup items",
+    "non-blocking": "non-blocking",
 }
 FIELD_ALIASES = {"description": "finding", "blast_radius": "impact", "suggestion": "ask"}
 RISK_FIELDS = ("conditions", "likelihood", "consequence", "propagation", "recovery", "fix_cost")
 COST_LEVELS = ("low", "medium", "high")
 # The work items: a reader acting on them needs to know when they are closed.
-DONE_WHEN_CLASSES = {"blocks-merge", "before-enablement"}
+DONE_WHEN_CLASSES = {"blocks-merge"}
 
 # Phrases that signal an impact was written to satisfy the schema rather
 # than to describe a real scenario.
@@ -116,7 +118,7 @@ def load_reviewer(path: Path) -> dict:
     ):
         raise ValueError("budget_exceeded must be an array of strings")
     text_fields = ("severity", "category", "title", "finding", "impact", "ask", "ask_type",
-                   "done_when", "cost_to_address", "merge_condition", "file", "code_snippet",
+                   "done_when", "cost_to_address", "merge_condition", "enablement_note", "file", "code_snippet",
                    "action_class", "reviewer", *FIELD_ALIASES)
     for index, finding in enumerate(data["findings"], start=1):
         if not isinstance(finding, dict):
@@ -156,7 +158,8 @@ def normalize_file(path: str) -> str:
 
 
 def normalize_action_class(value: str | None) -> str:
-    return (value or "").strip().lower()
+    value = (value or "").strip().lower()
+    return ACTION_ALIASES.get(value, value)
 
 
 def dedupe(findings: list[dict]) -> tuple[list[dict], list[str]]:
@@ -212,7 +215,7 @@ def dedupe(findings: list[dict]) -> tuple[list[dict], list[str]]:
                 + f" *Also raised by {reviewer}:* {drop_desc}"
             )
         for field in ("impact", "ask", "ask_type", "done_when", "cost_to_address",
-                      "merge_condition", "risk"):
+                      "merge_condition", "enablement_note", "risk"):
             if not keep.get(field) and drop.get(field):
                 keep[field] = drop[field]
 
@@ -293,8 +296,10 @@ def check_assessment(findings: list[dict]) -> list[str]:
         if not (finding.get("ask_type") or "").strip():
             warnings.append(f"'{title}' has no ask_type.")
         action = finding.get("action_class")
-        if action in DONE_WHEN_CLASSES and not (finding.get("done_when") or "").strip():
-            warnings.append(f"'{title}' is {action} with no done_when — say what closes it.")
+        due = action in DONE_WHEN_CLASSES or (finding.get("enablement_note") or "").strip()
+        if due and not (finding.get("done_when") or "").strip():
+            reason = action if action in DONE_WHEN_CLASSES else "due before enablement"
+            warnings.append(f"'{title}' is {reason} with no done_when — say what closes it.")
         if (finding.get("merge_condition") or "").strip() and action != "blocks-merge":
             warnings.append(
                 f"'{title}' has a merge_condition but is {action} — a conditional merge "
@@ -317,9 +322,7 @@ def default_action_class(finding: dict) -> str:
         return "blocks-merge"
     if "test" in category or "coverage" in category:
         return "verification"
-    if severity == "medium":
-        return "before-enablement"
-    return "cleanup"
+    return "non-blocking"
 
 
 def apply_action_classes(findings: list[dict]) -> list[str]:
@@ -387,6 +390,9 @@ def render_finding(finding: dict) -> str:
         f"**Cost to address:** {cost.capitalize() if cost else '?'}",
     ])
     parts = [f"### [{fid}] {title}", "", f"**Anchor:** {anchor(finding)}  ", meta]
+    note = (finding.get("enablement_note") or "").strip()
+    if note:
+        parts += ["", f"**Before enablement:** {note}"]
     for label, field in (("Finding", "finding"), ("Impact", "impact"),
                          ("Ask", "ask"), ("Done when", "done_when")):
         value = (finding.get(field) or "").strip()
@@ -560,6 +566,11 @@ def main() -> int:
         "counts": counts,
         "action_counts": action_counts,
         "outcome_line": render_outcome(merged, incomplete=bool(skipped_reviewers)),
+        # For the verdict's "Before production enablement" line: blocking ones are
+        # already listed under "Before merge".
+        "enablement_ids": [f["display_id"] for f in merged
+                           if (f.get("enablement_note") or "").strip()
+                           and f["action_class"] != "blocks-merge"],
         "total_raw": len(all_findings),
         "total_after_dedupe": len(merged),
         "findings": merged,

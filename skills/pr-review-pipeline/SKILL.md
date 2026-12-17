@@ -1,6 +1,6 @@
 ---
 name: pr-review-pipeline
-description: Verdict-first pull request review that separates what blocks the merge from what must be fixed before a feature is switched on. Builds a commit-accurate diff, runs two or three specialist reviewers in parallel, sets each finding's severity from a risk assessment (conditions, likelihood, consequence, propagation, recovery, cost to fix), and writes a local review document with a suggested verdict. Use when the user names a PR by id or URL, or a branch range, and wants to know "can I merge this", "what would block this PR", or "review this PR before I approve". Works with any git host, standalone or as Artifex's P4 reviewer. Writes a local file and does not post to the PR.
+description: Verdict-first pull request review that says what blocks the merge and notes what must be fixed before a feature is switched on. Builds a commit-accurate diff, runs two or three specialist reviewers in parallel, sets each finding's severity from a risk assessment (conditions, likelihood, consequence, propagation, recovery, cost to fix), and writes a local review document with a suggested verdict. Use when the user names a PR by id or URL, or a branch range, and wants to know "can I merge this", "what would block this PR", or "review this PR before I approve". Works with any git host, standalone or as Artifex's P4 reviewer. Writes a local file and does not post to the PR.
 ---
 
 # PR review pipeline
@@ -37,7 +37,7 @@ Get these however the environment offers them (a CLI, an MCP, an API, or the use
 4. **Sanity-check** the diff's scope against the commit messages and description. "Updated 6 call sites" with 50 changed hunks means the range is wrong: re-derive it before going on.
 5. If the diff is over about 20,000 characters, truncate it and say so in the review.
 
-**Incremental rounds.** If a previous review is given, read the commit it reviewed (the "Reviewed commit" line). If that commit is an ancestor of the current source head (`git merge-base --is-ancestor <reviewed> origin/<source>`), diff only `<reviewed>..origin/<source>`, embed only the files that diff touches, and give the reviewers the previous review's blocks-merge and before-enablement findings to verify. If it isn't an ancestor (the branch was rebased or force-pushed), fall back to the full diff and say so. Either way, record the head commit you reviewed.
+**Incremental rounds.** If a previous review is given, read the commit it reviewed (the "Reviewed commit" line). If that commit is an ancestor of the current source head (`git merge-base --is-ancestor <reviewed> origin/<source>`), diff only `<reviewed>..origin/<source>`, embed only the files that diff touches, and give the reviewers the previous review's blocks-merge findings and the findings with an enablement note to verify. If it isn't an ancestor (the branch was rebased or force-pushed), fall back to the full diff and say so. Either way, record the head commit you reviewed.
 
 ## 3. Build the context
 
@@ -65,18 +65,19 @@ Write the PR summary: four or five sentences grounded in the diff and commit mes
 
 ## 6. Aggregate and rank
 
-**Severity pass, done by you.** Read `references/severity.md`. For every finding, check its `risk` answers against the code and set the severity they support. Reviewers see one lens; you see the merge context, so likelihood and propagation are often yours to correct. Downgrade a critical or high whose `impact` is empty, hedged ("could cause issues") or purely theoretical. **Do not downgrade because the feature is off by default or flag-gated.** Code ships disabled to be switched on later, often by a config change with no second review. Judge each finding at the severity it carries once enabled.
+**Severity pass, done by you.** Read `references/severity.md`. For every finding, check its `risk` answers against the code and set the severity they support. Reviewers see one lens; you see the merge context, so likelihood and propagation are often yours to correct. Downgrade a critical or high whose `impact` is empty, hedged ("could cause issues") or purely theoretical. **Do not downgrade because the feature is off by default or flag-gated.** Code ships disabled to be switched on later, often by a config change with no second review. Judge each finding at the severity it carries once enabled. Being off changes neither the severity nor whether it blocks merge.
 
-**Ask pass, done by you.** Check each ask against its `fix_cost`. If the fix costs more to own than the risk it removes, rewrite the ask toward docs, a guard or an explicit acceptance, and set `ask_type` and `cost_to_address` to match. Every blocks-merge and before-enablement finding needs a `done_when`.
+**Ask pass, done by you.** Check each ask against its `fix_cost`. If the fix costs more to own than the risk it removes, rewrite the ask toward docs, a guard or an explicit acceptance, and set `ask_type` and `cost_to_address` to match. Every blocks-merge finding needs a `done_when`.
 
 **Action class, done by you.** Add `action_class` to every finding. It depends on merge context the reviewers never saw: whether this is a stacked draft, what the target feeds, what ships next.
 
 | Class | Means |
 |---|---|
 | `blocks-merge` | Cannot merge until fixed. If it blocks only until a check clears it ("if deployed configs are affected"), also set `merge_condition` to that condition: it renders as `Blocks merge: Conditional` |
-| `before-enablement` | Safe to merge; fix before the feature is switched on |
 | `verification` | A test or coverage gap: nothing is known broken, but nothing proves it isn't |
-| `cleanup` | Advisory, author's discretion |
+| `non-blocking` | Doesn't block merge: fix as agreed, or at the author's discretion |
+
+**Enablement note, done by you.** If the risk can only happen once a switched-off feature is turned on, add a short `enablement_note` saying what must be done before it is ("Fix before the V2 provider is switched on."). It renders as a **Before enablement:** line on the finding and doesn't change its severity or class. A non-blocking finding with a note needs a `done_when`.
 
 **Then run the script**, which does dedup, ranking, counting, IDs and rendering deterministically:
 
@@ -93,7 +94,7 @@ The script exits with an error if zero reviewer files are usable. If only some a
 
 ## 7. Decide the verdict
 
-Pick one of the four verdicts using the criteria in `references/review-template.md`. Produce: the label with the **target branch named in it**, a one-line state sentence (what changed since any previous review), a two or three sentence rationale citing finding IDs, and **two separate ID lists**: what blocks the merge, and what must be fixed before production enablement. Keeping those two apart is most of the verdict's value. A verdict must never rest on "the flag is off". Base any merge recommendation on the coverage actually obtained.
+Pick one of the four verdicts using the criteria in `references/review-template.md`. Produce: the label with the **target branch named in it**, a one-line state sentence (what changed since any previous review), a two or three sentence rationale citing finding IDs, and **two separate ID lists**: what blocks the merge, and what must be fixed before production enablement (`enablement_ids` in `aggregated.json`: non-blocking findings with an enablement note). Keeping those two apart is most of the verdict's value. A verdict must never rest on "the flag is off". Base any merge recommendation on the coverage actually obtained.
 
 ## 8. Write the document
 
@@ -101,4 +102,4 @@ Write it yourself from `references/review-template.md`, in one pass, to `<review
 
 ## 9. Report back
 
-In chat, result first: the verdict, the outcome line from the script, the review file path, and one line for each `blocks-merge` and `before-enablement` finding. Mention any coverage gap (a reviewer's `budget_exceeded`, a truncated diff). Don't preview verification or cleanup items: they are in the file.
+In chat, result first: the verdict, the outcome line from the script, the review file path, and one line for each `blocks-merge` finding and each finding with an enablement note. Mention any coverage gap (a reviewer's `budget_exceeded`, a truncated diff). Don't preview the other findings: they are in the file.
