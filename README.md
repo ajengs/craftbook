@@ -2,8 +2,6 @@
 
 Reusable agent skills for engineering work. Each skill is a self-contained folder: a `SKILL.md` entry point plus its own policies, standards, workflows, templates and references. No skill depends on another one being installed, and none assumes a particular company, stack or tracker.
 
-**Status:** drafts, not yet exercised end to end. Skills are instructions, not an enforcement mechanism: nothing here locks files, enforces approvals or guarantees that an agent was launched.
-
 ## Skills
 
 | Skill | What it does |
