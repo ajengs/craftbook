@@ -70,6 +70,18 @@ ORIGIN_LABELS = {"initial": "", "p4": "review rework", "p5": "P5 rework", "ci": 
 HANDOFF_FIELDS = {"implementation": ("branch", "workdir", "target"), "verification": ()}
 LIST_FIELDS = ("depends_on", "auto", "manual", "auto_agent", "manual_agent", "manual_user", "p3_evidence")
 PLACEHOLDERS = {"", "tbd", "todo", "pending", "unknown", "?"}
+# Printed with every P5/P6 spawn so the worker sees it whatever prompt the umbrella builds: a worker resumed
+# after a long hold rewrites its whole history into the prompt cache, so a hold ends the run instead.
+LONG_WAIT_RULE = (
+    "One stage per run. Before any hold expected to last more than about 10 minutes (a dump copy, a user step "
+    "such as a cookie or sign-in, a long build, an IP block timeout), write <evidence_dir>/ledger.md with what is "
+    "done, what is next, the exact resume point and what ends the hold, then write a blocked result whose summary "
+    "starts with 'stage end:' and names the ledger, and end the run; do not wait in it. At start, continue from "
+    "the latest ledger an earlier run of this phase left under evidence/ for the same head and handoff revision. "
+    "Write bulky output (load-test, SOS/clrstack, dump-copy logs, raw request logs, browser page text) to files "
+    "in the evidence directory and read only summaries or targeted greps; take screenshots only as evidence. "
+    "Run shorter transfers and builds as background commands that notify on completion; no polling or sleep "
+    "loops. Details: workflows/P5-verification.md, Long waits and bulky output.")
 CI_OUTCOMES = ("passing", "failing", "pending", "none")
 SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 
@@ -768,6 +780,7 @@ def spawn_action(state: dict, phase: str, run_id: str | None = None, run: dict |
         inputs["scenario_groups"] = {k: [sid for sid in ids if sid in inputs["scenarios"]] if k in categories else []
                                      for k, ids in groups.items()}
         action["evidence_dir"] = f"evidence/{run_id}"
+        action["long_waits"] = LONG_WAIT_RULE
     if run is not None:
         action["unconfirmed"] = (f"printed at {run.get('dispatched_at') or 'an earlier call'} with no "
                                  "`event started`; if it is already running, record that instead of spawning again")
@@ -1304,6 +1317,7 @@ def codex_session_action(session, action, initiative):
         f"Assigned inputs: {json.dumps(action['inputs'], ensure_ascii=False)}\n"
         f"Result path: {action['result_path']}\n"
         + (f"Evidence directory: {action['evidence_dir']}\n" if action.get("evidence_dir") else "")
+        + (f"Long waits: {action['long_waits']}\n" if action.get("long_waits") else "")
         + "Work only from the assigned inputs. Do not write shared state.json or run.jsonl. "
         "The umbrella records the returned thread id with event started --agent. "
         "Do not spawn a replacement for this phase yourself.\n"
