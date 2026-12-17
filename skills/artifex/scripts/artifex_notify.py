@@ -115,7 +115,9 @@ def _http_transport(url: str, body: bytes, timeout: float):
 def _supervised_transport(url: str, body: bytes, timeout: float):
     payload = json.dumps({"body": body.decode("utf-8"), "timeout": timeout})
     child_env = {ENV_NAME: url}
-    for name in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP"):
+    # Without SYSTEMDRIVE/PROGRAMDATA, Windows leaves "%SystemDrive%" unexpanded in
+    # shell cache paths and writes a literal "%SystemDrive%" folder under the cwd.
+    for name in ("PATH", "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "PROGRAMDATA", "TEMP", "TMP"):
         if os.environ.get(name):
             child_env[name] = os.environ[name]
     try:
