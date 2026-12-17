@@ -211,6 +211,31 @@ class NotifierTests(unittest.TestCase):
                 notify._supervised_transport("https://chat.googleapis.com/v1/spaces/x/messages?key=a&token=b",
                                              b"{}", 0.1)
 
+    def test_worker_env_keeps_windows_drive_variables(self):
+        captured = {}
+        def fake_run(*args, **kwargs):
+            captured.update(kwargs["env"])
+            return subprocess.CompletedProcess(args, 0, stdout='{"status": 200, "headers": {}}', stderr="")
+        with mock.patch.dict(os.environ, {"SYSTEMDRIVE": "C:", "PROGRAMDATA": "C:\\ProgramData"}), \
+                mock.patch.object(notify.subprocess, "run", side_effect=fake_run):
+            with contextlib.suppress(Exception):
+                notify._supervised_transport("https://chat.googleapis.com/v1/spaces/x/messages?key=a&token=b",
+                                             b"{}", 1)
+        self.assertEqual(captured.get("SYSTEMDRIVE"), "C:")
+        self.assertEqual(captured.get("PROGRAMDATA"), "C:\\ProgramData")
+
+    @unittest.skipUnless(os.name == "nt", "the literal %SystemDrive% folder only appears on Windows")
+    def test_worker_leaves_no_literal_systemdrive_folder_in_cwd(self):
+        previous = os.getcwd()
+        with tempfile.TemporaryDirectory() as temp:
+            os.chdir(temp)
+            try:
+                with contextlib.suppress(OSError, TimeoutError):
+                    notify._supervised_transport("http://127.0.0.1:9/", b"{}", 5)
+                self.assertFalse((Path(temp) / "%SystemDrive%").exists())
+            finally:
+                os.chdir(previous)
+
     def test_loopback_transport_does_not_follow_redirect_or_expose_body(self):
         hits = []
         class Handler(BaseHTTPRequestHandler):
