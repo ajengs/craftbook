@@ -94,3 +94,55 @@ class AggregateFindingsTests(unittest.TestCase):
             self.assertEqual(report["outcome_line"], "No findings.")
             self.assertEqual(report["reviewers"], ["logic"])
             self.assertEqual(report["skipped_reviewers"], {})
+
+    def test_renders_finding_in_review_format(self):
+        self.write("logic", [{
+            "title": "Transfer can lose a late request", "severity": "high",
+            "action_class": "blocks-merge", "file": "src\\Queue\\Transfer.cs", "line": 248,
+            "finding": "The delete removes the producer's row.",
+            "impact": "That edit isn't indexed until the record changes again, every minute.",
+            "ask": "Bump the pending row's DateAdded.", "ask_type": "Code",
+            "done_when": "A race test shows the request still queued.", "cost_to_address": "LOW",
+            "risk": {f: "x" for f in ("conditions", "likelihood", "consequence",
+                                      "propagation", "recovery", "fix_cost")},
+        }])
+        run = self.aggregate()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertNotIn("WARNING", run.stderr)
+        markdown = self.markdown_output.read_text(encoding="utf-8")
+        self.assertIn("### [H1] Transfer can lose a late request", markdown)
+        self.assertIn("**Anchor:** `src/Queue/Transfer.cs`, line 248", markdown)
+        self.assertIn("**Severity:** High | **Blocks merge:** Yes | **Ask type:** Code "
+                      "| **Cost to address:** Low", markdown)
+        for label in ("Finding", "Impact", "Ask", "Done when"):
+            self.assertIn(f"**{label}:**", markdown)
+        self.assertIn("| H1 | Transfer can lose a late request | High | Yes | Code |", markdown)
+
+    def test_old_field_names_are_read_as_new_ones(self):
+        self.write("logic", [{"title": "Old shape", "severity": "low", "action_class": "cleanup",
+                              "description": "What is wrong.", "blast_radius": "What breaks.",
+                              "suggestion": "Fix it."}])
+        run = self.aggregate()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        finding, = self.report()["findings"]
+        self.assertEqual((finding["finding"], finding["impact"], finding["ask"]),
+                         ("What is wrong.", "What breaks.", "Fix it."))
+        self.assertNotIn("description", finding)
+
+    def test_conditional_blocker_and_assessment_warnings(self):
+        self.write("logic", [
+            {"title": "Validation rejects old configs", "severity": "medium",
+             "action_class": "blocks-merge", "merge_condition": "if deployed overrides fail",
+             "ask": "Check overrides.", "ask_type": "Check / code if affected",
+             "cost_to_address": "medium"},
+            {"title": "Stray condition", "severity": "low", "action_class": "cleanup",
+             "merge_condition": "never", "ask": "x", "ask_type": "Docs", "cost_to_address": "huge"},
+        ])
+        run = self.aggregate()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        markdown = self.markdown_output.read_text(encoding="utf-8")
+        self.assertIn("**Blocks merge:** Conditional (if deployed overrides fail)", markdown)
+        self.assertIn("has no risk conditions", run.stderr)
+        self.assertIn("no done_when", run.stderr)
+        self.assertIn("a conditional merge blocker must be classed blocks-merge", run.stderr)
+        self.assertIn("cost_to_address 'huge'", run.stderr)

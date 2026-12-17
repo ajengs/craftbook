@@ -1,6 +1,6 @@
 ---
 name: pr-review-pipeline
-description: Verdict-first pull request review that separates what blocks the merge from what must be fixed before a feature is switched on. Builds a commit-accurate diff, runs two or three specialist reviewers in parallel, calibrates severity, and writes a local review document with a suggested verdict. Use when the user names a PR by id or URL, or a branch range, and wants to know "can I merge this", "what would block this PR", or "review this PR before I approve". Works with any git host. Writes a local file and does not post to the PR.
+description: Verdict-first pull request review that separates what blocks the merge from what must be fixed before a feature is switched on. Builds a commit-accurate diff, runs two or three specialist reviewers in parallel, sets each finding's severity from a risk assessment (conditions, likelihood, consequence, propagation, recovery, cost to fix), and writes a local review document with a suggested verdict. Use when the user names a PR by id or URL, or a branch range, and wants to know "can I merge this", "what would block this PR", or "review this PR before I approve". Works with any git host, standalone or as Artifex's P4 reviewer. Writes a local file and does not post to the PR.
 ---
 
 # PR review pipeline
@@ -8,7 +8,7 @@ description: Verdict-first pull request review that separates what blocks the me
 Two or three specialist reviewers read the same diff in parallel. You merge their findings, calibrate severity, and write one review that leads with the verdict. What makes this better than "just review the PR":
 
 1. **A correct diff.** Most bad automated reviews reviewed the wrong bytes. Step 2 prevents that.
-2. **Severity that survives contact with reality.** An ungrounded "high" trains the author to ignore the review.
+2. **Severity that survives contact with reality.** Every finding answers the same six risk questions (`references/severity.md`), and the ask is priced against what the fix would cost us to own. An ungrounded "high" trains the author to ignore the review.
 3. **Findings grouped by what the reader must do**, not by who found them or how bad they are.
 4. **A decision, not a transcript.** The review answers "can I merge" and "what do I owe before it ships", and keeps the rest as evidence.
 
@@ -47,7 +47,7 @@ Get these however the environment offers them (a CLI, an MCP, an API, or the use
 
 ## 4. Run the reviewers
 
-Read `references/reviewer-prompts.md`. Assemble each prompt as shared preamble plus one lens, and send them **in one message** so they run concurrently.
+Read `references/reviewer-prompts.md`. The shared preamble carries the risk assessment from `references/severity.md` in short form, so the reviewers don't need the file. Assemble each prompt as shared preamble plus one lens, and send them **in one message** so they run concurrently.
 
 | Reviewer | When | Tool calls |
 |---|---|---|
@@ -65,13 +65,15 @@ Write the PR summary: four or five sentences grounded in the diff and commit mes
 
 ## 6. Aggregate and rank
 
-**Severity pass, done by you.** For every critical or high finding, read its `blast_radius`. Downgrade one level if it is empty, hedged ("could cause issues") or purely theoretical. **Do not downgrade because the feature is off by default or flag-gated.** Code ships disabled to be switched on later, often by a config change with no second review. Judge each finding at the severity it carries once enabled.
+**Severity pass, done by you.** Read `references/severity.md`. For every finding, check its `risk` answers against the code and set the severity they support. Reviewers see one lens; you see the merge context, so likelihood and propagation are often yours to correct. Downgrade a critical or high whose `impact` is empty, hedged ("could cause issues") or purely theoretical. **Do not downgrade because the feature is off by default or flag-gated.** Code ships disabled to be switched on later, often by a config change with no second review. Judge each finding at the severity it carries once enabled.
+
+**Ask pass, done by you.** Check each ask against its `fix_cost`. If the fix costs more to own than the risk it removes, rewrite the ask toward docs, a guard or an explicit acceptance, and set `ask_type` and `cost_to_address` to match. Every blocks-merge and before-enablement finding needs a `done_when`.
 
 **Action class, done by you.** Add `action_class` to every finding. It depends on merge context the reviewers never saw: whether this is a stacked draft, what the target feeds, what ships next.
 
 | Class | Means |
 |---|---|
-| `blocks-merge` | Cannot merge until fixed |
+| `blocks-merge` | Cannot merge until fixed. If it blocks only until a check clears it ("if deployed configs are affected"), also set `merge_condition` to that condition: it renders as `Blocks merge: Conditional` |
 | `before-enablement` | Safe to merge; fix before the feature is switched on |
 | `verification` | A test or coverage gap: nothing is known broken, but nothing proves it isn't |
 | `cleanup` | Advisory, author's discretion |
@@ -83,7 +85,7 @@ Write the PR summary: four or five sentences grounded in the diff and commit mes
 python scripts/aggregate_findings.py <temp-dir> --json-out <temp-dir>/aggregated.json --md-out <temp-dir>/findings.md
 ```
 
-Read its warnings, fix the JSON and rerun. For duplicate findings with conflicting action classes, the script keeps the strictest class and reports the conflict for you to resolve. Every finding needs an exact line number. If a reviewer returned `null`, find the line in the pre-loaded content.
+Read its warnings (missing risk answers, a missing ask or `done_when`, an invalid `cost_to_address`), fix the JSON and rerun. For duplicate findings with conflicting action classes, the script keeps the strictest class and reports the conflict for you to resolve. Every finding needs an exact line number. If a reviewer returned `null`, find the line in the pre-loaded content.
 
 The script exits with an error if zero reviewer files are usable. If only some are usable, it preserves their findings and marks the outcome as incomplete in both reports. Recover the missing reviewer output if possible. If the coverage gap remains, identify the affected reviewer and scope in the verdict and the handoff.
 
@@ -95,7 +97,7 @@ Pick one of the four verdicts using the criteria in `references/review-template.
 
 ## 8. Write the document
 
-Write it yourself from `references/review-template.md`, in one pass, to `<review-dir>/PR-<id>-<title-slug>-<YYYY-MM-DD>.md` (title lowercased, spaces to hyphens, special characters stripped, 40 characters at most). If the user has a writing-style guide, apply it to the verdict, summary and rationale only. **Put the verdict block at the top**, above the summary. **Splice `findings.md` in verbatim**: don't re-rank, re-word, re-severity or drop findings.
+Write it yourself from `references/review-template.md`, in one pass, to `<review-dir>/PR-<id>-<title-slug>-<YYYY-MM-DD>.md` (title lowercased, spaces to hyphens, special characters stripped, 40 characters at most). If the user has a writing-style guide, apply it to the verdict, summary and rationale only. **Put the verdict block at the top**, above the summary. **Splice `findings.md` in verbatim**: don't re-rank, re-word, re-severity or drop findings. Every finding renders as Anchor, a Severity / Blocks merge / Ask type / Cost to address line, then Finding, Impact, Ask and Done when. If a finding reads long, fix its JSON and rerun the script rather than editing the document.
 
 ## 9. Report back
 

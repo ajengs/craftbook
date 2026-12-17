@@ -11,8 +11,12 @@ markdown ```json fence around one -- both are accepted, since agents fence
 their output by habit.
 
 The script does the mechanical work only: merge, rank, count, assign IDs,
-render. Severity judgement stays with the model, which is why weak
-blast_radius values are reported as warnings rather than silently downgraded.
+render. Severity judgement stays with the model (references/severity.md),
+which is why a weak impact or an incomplete risk assessment is reported as a
+warning rather than silently downgraded.
+
+Older reviewer output used description / blast_radius / suggestion; those are
+read as finding / impact / ask so earlier rounds still aggregate.
 """
 
 from __future__ import annotations
@@ -33,6 +37,7 @@ SEVERITY_LABEL = {
     "low": "🔵 Low",
     "info": "ℹ️ Info",
 }
+SEVERITY_NAME = {s: s.capitalize() for s in SEVERITY_ORDER}
 ID_PREFIX = {"critical": "C", "high": "H", "medium": "M", "low": "L", "info": "I"}
 
 # Findings are grouped by what the reader has to DO about them, not by severity.
@@ -55,11 +60,13 @@ ACTION_PHRASE = {
     "verification": "test/verification gaps",
     "cleanup": "cleanup items",
 }
-# These two classes carry the reader's actual work, so they get full narrative.
-# The rest get one line each: enough to find them, not enough to slow the read.
-DETAILED_CLASSES = {"blocks-merge", "before-enablement"}
+FIELD_ALIASES = {"description": "finding", "blast_radius": "impact", "suggestion": "ask"}
+RISK_FIELDS = ("conditions", "likelihood", "consequence", "propagation", "recovery", "fix_cost")
+COST_LEVELS = ("low", "medium", "high")
+# The work items: a reader acting on them needs to know when they are closed.
+DONE_WHEN_CLASSES = {"blocks-merge", "before-enablement"}
 
-# Phrases that signal a blast radius was written to satisfy the schema rather
+# Phrases that signal an impact was written to satisfy the schema rather
 # than to describe a real scenario.
 VAGUE_PATTERNS = [
     r"\bcould cause\b",
@@ -72,7 +79,7 @@ VAGUE_PATTERNS = [
     r"\btheoretical",
     r"\bsome (issues|problems)\b",
 ]
-MIN_BLAST_RADIUS_CHARS = 60
+MIN_IMPACT_CHARS = 60
 
 FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*\})\s*```", re.DOTALL)
 
@@ -108,8 +115,9 @@ def load_reviewer(path: Path) -> dict:
         not isinstance(budget, list) or any(not isinstance(area, str) for area in budget)
     ):
         raise ValueError("budget_exceeded must be an array of strings")
-    text_fields = ("severity", "category", "title", "description", "blast_radius",
-                   "suggestion", "file", "code_snippet", "action_class", "reviewer")
+    text_fields = ("severity", "category", "title", "finding", "impact", "ask", "ask_type",
+                   "done_when", "cost_to_address", "merge_condition", "file", "code_snippet",
+                   "action_class", "reviewer", *FIELD_ALIASES)
     for index, finding in enumerate(data["findings"], start=1):
         if not isinstance(finding, dict):
             raise ValueError(f"finding {index} must be an object")
@@ -118,7 +126,22 @@ def load_reviewer(path: Path) -> dict:
                 raise ValueError(f"finding {index}: {key} must be text or null")
         if finding.get("line") is not None and type(finding["line"]) is not int:
             raise ValueError(f"finding {index}: line must be an integer or null")
+        risk = finding.get("risk")
+        if risk is not None and (
+            not isinstance(risk, dict)
+            or any(v is not None and not isinstance(v, str) for v in risk.values())
+        ):
+            raise ValueError(f"finding {index}: risk must be an object of text fields")
+        normalize_fields(finding)
     return data
+
+
+def normalize_fields(finding: dict) -> None:
+    """Read the pre-risk schema's field names as the current ones."""
+    for old, new in FIELD_ALIASES.items():
+        value = finding.pop(old, None)
+        if value and not finding.get(new):
+            finding[new] = value
 
 
 # ---------------------------------------------------------------- merging
@@ -182,14 +205,16 @@ def dedupe(findings: list[dict]) -> tuple[list[dict], list[str]]:
                     f"'{keep.get('title') or '?'}' has conflicting action classes "
                     f"({', '.join(ordered)}). Kept {strictest}."
                 )
-        drop_desc = (drop.get("description") or "").strip()
-        if drop_desc and drop_desc not in (keep.get("description") or ""):
-            keep["description"] = (
-                (keep.get("description") or "").rstrip()
-                + f"\n\n*Also raised by {reviewer}:* {drop_desc}"
+        drop_desc = (drop.get("finding") or "").strip()
+        if drop_desc and drop_desc not in (keep.get("finding") or ""):
+            keep["finding"] = (
+                (keep.get("finding") or "").rstrip()
+                + f" *Also raised by {reviewer}:* {drop_desc}"
             )
-        if not keep.get("blast_radius") and drop.get("blast_radius"):
-            keep["blast_radius"] = drop["blast_radius"]
+        for field in ("impact", "ask", "ask_type", "done_when", "cost_to_address",
+                      "merge_condition", "risk"):
+            if not keep.get(field) and drop.get(field):
+                keep[field] = drop[field]
 
     result = [merged[k] for k in order]
 
@@ -210,29 +235,70 @@ def dedupe(findings: list[dict]) -> tuple[list[dict], list[str]]:
     return result, warnings
 
 
-def check_blast_radius(findings: list[dict]) -> list[str]:
+def check_impact(findings: list[dict]) -> list[str]:
     warnings = []
     for finding in findings:
         if finding.get("severity") not in ("critical", "high"):
             continue
-        blast = (finding.get("blast_radius") or "").strip()
+        impact = (finding.get("impact") or "").strip()
         title = finding.get("title", "?")
-        if not blast:
+        if not impact:
             warnings.append(
-                f"[{finding['severity']}] '{title}' has NO blast_radius — "
+                f"[{finding['severity']}] '{title}' has NO impact — "
                 "downgrade it or write one."
             )
             continue
-        if len(blast) < MIN_BLAST_RADIUS_CHARS:
+        if len(impact) < MIN_IMPACT_CHARS:
             warnings.append(
-                f"[{finding['severity']}] '{title}' has a very short blast_radius "
-                f"({len(blast)} chars) — check it names a real scenario."
+                f"[{finding['severity']}] '{title}' has a very short impact "
+                f"({len(impact)} chars) — check it names a real scenario."
             )
-        hits = [p for p in VAGUE_PATTERNS if re.search(p, blast, re.IGNORECASE)]
+        hits = [p for p in VAGUE_PATTERNS if re.search(p, impact, re.IGNORECASE)]
         if hits:
             warnings.append(
-                f"[{finding['severity']}] '{title}' has a hedged blast_radius "
+                f"[{finding['severity']}] '{title}' has a hedged impact "
                 f"(matched {hits[0]!r}) — concrete or demote."
+            )
+    return warnings
+
+
+def check_assessment(findings: list[dict]) -> list[str]:
+    """Flag findings whose severity or ask isn't backed by the fields that justify it.
+
+    Runs after action classes are applied, because done_when and merge_condition
+    only matter for the classes a reader has to act on.
+    """
+    warnings = []
+    for finding in findings:
+        title = finding.get("title", "?")
+        severity = finding.get("severity")
+        if severity not in ("low", "info"):
+            risk = finding.get("risk") if isinstance(finding.get("risk"), dict) else {}
+            missing = [f for f in RISK_FIELDS if not (risk.get(f) or "").strip()]
+            if missing:
+                warnings.append(
+                    f"[{severity}] '{title}' has no risk {', '.join(missing)} — "
+                    "assess it (references/severity.md) before trusting the severity."
+                )
+        cost = (finding.get("cost_to_address") or "").strip().lower()
+        if cost in COST_LEVELS:
+            finding["cost_to_address"] = cost
+        else:
+            warnings.append(
+                f"'{title}' has cost_to_address {cost or 'missing'!r} — use low, medium or high."
+            )
+            finding["cost_to_address"] = None
+        if not (finding.get("ask") or "").strip():
+            warnings.append(f"'{title}' has no ask.")
+        if not (finding.get("ask_type") or "").strip():
+            warnings.append(f"'{title}' has no ask_type.")
+        action = finding.get("action_class")
+        if action in DONE_WHEN_CLASSES and not (finding.get("done_when") or "").strip():
+            warnings.append(f"'{title}' is {action} with no done_when — say what closes it.")
+        if (finding.get("merge_condition") or "").strip() and action != "blocks-merge":
+            warnings.append(
+                f"'{title}' has a merge_condition but is {action} — a conditional merge "
+                "blocker must be classed blocks-merge."
             )
     return warnings
 
@@ -297,36 +363,47 @@ def assign_ids(findings: list[dict]) -> None:
 # ---------------------------------------------------------------- rendering
 
 
-def render_finding(finding: dict, condensed: bool) -> str:
+def blocks_merge_label(finding: dict) -> str:
+    if finding.get("action_class") != "blocks-merge":
+        return "No"
+    condition = (finding.get("merge_condition") or "").strip()
+    return f"Conditional ({condition})" if condition else "Yes"
+
+
+def anchor(finding: dict) -> str:
     file = (finding.get("file") or "?").replace("\\", "/")
     line = finding.get("line")
-    loc = f"{file}:{line}" if line is not None else file
+    return f"`{file}`, line {line}" if line is not None else f"`{file}`"
+
+
+def render_finding(finding: dict) -> str:
     fid = finding["display_id"]
     title = finding.get("title", "(untitled)")
-    severity = finding.get("severity", "info")
-
-    if condensed:
-        # One line, and severity stays visible because the group heading no
-        # longer carries it.
-        return f"- **[{fid}]** {title} — `{loc}` · {SEVERITY_LABEL[severity]}"
-
-    reviewers = finding.get("reviewers", [])
-    meta = f"`{loc}` · {SEVERITY_LABEL[severity]} · {finding.get('category', 'n/a')}"
-    if len(reviewers) > 1:
-        meta += f" · flagged by {', '.join(reviewers)}"
-
-    parts = [f"#### [{fid}] {title}", meta, ""]
-    description = (finding.get("description") or "").strip()
-    if description:
-        parts.append(description)
-    if finding.get("blast_radius"):
-        parts.append(f"\n**Impact:** {finding['blast_radius'].strip()}")
-    if finding.get("suggestion"):
-        parts.append(f"\n**Fix:** {finding['suggestion'].strip()}")
-    snippet = finding.get("code_snippet")
-    if snippet:
-        parts.append(f"\n```\n{snippet.strip()}\n```")
+    cost = finding.get("cost_to_address")
+    meta = " | ".join([
+        f"**Severity:** {SEVERITY_NAME[finding.get('severity', 'info')]}",
+        f"**Blocks merge:** {blocks_merge_label(finding)}",
+        f"**Ask type:** {(finding.get('ask_type') or '?').strip()}",
+        f"**Cost to address:** {cost.capitalize() if cost else '?'}",
+    ])
+    parts = [f"### [{fid}] {title}", "", f"**Anchor:** {anchor(finding)}  ", meta]
+    for label, field in (("Finding", "finding"), ("Impact", "impact"),
+                         ("Ask", "ask"), ("Done when", "done_when")):
+        value = (finding.get(field) or "").strip()
+        if value:
+            parts += ["", f"**{label}:** {value}"]
     return "\n".join(parts)
+
+
+def render_index(findings: list[dict]) -> str:
+    rows = ["| ID | Finding | Severity | Blocks merge | Ask type |", "|---|---|---|---|---|"]
+    for finding in findings:
+        title = (finding.get("title") or "(untitled)").replace("|", "\\|")
+        rows.append(
+            f"| {finding['display_id']} | {title} | {SEVERITY_NAME[finding.get('severity', 'info')]} "
+            f"| {blocks_merge_label(finding)} | {(finding.get('ask_type') or '?').strip()} |"
+        )
+    return "\n".join(rows)
 
 
 def render_outcome(findings: list[dict], incomplete: bool = False) -> str:
@@ -379,26 +456,18 @@ def render(findings: list[dict], summaries: list[tuple], budgets: list[tuple],
             out.append(f"> {name}: {', '.join(areas)}")
         out.append("")
 
+    if findings:
+        # The index lets a reader see every finding's weight before reading any.
+        out.append("## Findings\n")
+        out.append(render_index(findings))
+        out.append("")
+
     for action in ACTION_ORDER:
         group = [f for f in findings if f.get("action_class") == action]
         if not group:
             continue
         out.append(f"## {ACTION_HEADING[action]}\n")
-        # Detail where the reader has work to do; one-liners elsewhere. A
-        # critical or high finding always gets detail wherever it was filed.
-        condensed_group = action not in DETAILED_CLASSES
-        rendered = [
-            render_finding(
-                f,
-                condensed=condensed_group
-                and f.get("severity") not in ("critical", "high"),
-            )
-            for f in group
-        ]
-        if condensed_group:
-            out.append("\n".join(rendered))
-        else:
-            out.append("\n\n".join(rendered))
+        out.append("\n\n---\n\n".join(render_finding(f) for f in group))
         out.append("")
 
     # Reference material last: useful for auditing the review, not for acting on it.
@@ -466,8 +535,9 @@ def main() -> int:
         return 1
 
     merged, dup_warnings = dedupe(all_findings)
-    blast_warnings = check_blast_radius(merged)
+    impact_warnings = check_impact(merged)
     class_warnings = apply_action_classes(merged)
+    assessment_warnings = check_assessment(merged)
     merged = sort_findings(merged)
     assign_ids(merged)
 
@@ -493,7 +563,7 @@ def main() -> int:
         "total_raw": len(all_findings),
         "total_after_dedupe": len(merged),
         "findings": merged,
-        "warnings": blast_warnings + class_warnings + dup_warnings,
+        "warnings": impact_warnings + class_warnings + assessment_warnings + dup_warnings,
     }
     if args.json_out:
         Path(args.json_out).write_text(
@@ -507,7 +577,7 @@ def main() -> int:
         + "  ".join(f"{a}={action_counts[a]}" for a in ACTION_ORDER),
         file=sys.stderr,
     )
-    for warning in blast_warnings + class_warnings + dup_warnings:
+    for warning in impact_warnings + class_warnings + assessment_warnings + dup_warnings:
         print(f"WARNING: {warning}", file=sys.stderr)
     return 0
 
