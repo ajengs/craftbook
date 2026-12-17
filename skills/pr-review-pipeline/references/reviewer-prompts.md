@@ -47,6 +47,13 @@ finding, say in reviewer_summary whether it is resolved, still open, or no longe
 applicable, checking the current code where the diff doesn't show it. Raise a finding only
 for one that is still open, and for new problems this diff introduces.
 
+INTENT CHECK. Before raising a finding, compare its impact with the PR description. A
+consequence the description names as the goal or as an accepted trade-off is not a
+finding: note in reviewer_summary that you checked it and it is intended. If you think the
+goal or the trade-off itself is wrong, raise that as a design finding against the goal,
+not against its side effect. Pointers added to your lens name places to look, not
+outcomes to find; "nothing wrong here" is a valid answer to each of them.
+
 RISK ASSESSMENT. Answer these for every finding before you pick a severity. A few words
 each, in the finding's "risk" object:
 - conditions: under what conditions can the scenario occur?

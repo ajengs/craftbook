@@ -49,6 +49,8 @@ Get these however the environment offers them (a CLI, an MCP, an API, or the use
 
 Read `references/reviewer-prompts.md`. The shared preamble carries the risk assessment from `references/severity.md` in short form, so the reviewers don't need the file. Assemble each prompt as shared preamble plus one lens, and send them **in one message** so they run concurrently.
 
+You may add PR-specific pointers to a lens, but they name **where to look, never what to find**. Ask open questions ("check whether anything depends on this line's log level, and whether the description intends that") rather than ones that presume the defect ("what would silently go quiet?"). Keep your own theory of the failure mechanism out of PROJECT NOTES too: a reviewer handed a hypothesis tends to return it confirmed.
+
 | Reviewer | When | Tool calls |
 |---|---|---|
 | `logic-reviewer`: correctness, design, performance | Always | 8 |
@@ -64,6 +66,8 @@ Each returns one JSON block. If one returns prose or malformed JSON, re-prompt t
 Write the PR summary: four or five sentences grounded in the diff and commit messages, no speculation. Answer exactly four questions: what does it enable, what changed since the previous review (which earlier findings are resolved), is it safe to merge, and what still blocks production enablement. Don't narrate the architecture. A detail earns a sentence only if it was previously wrong. State shared context that recurs ("the flag is off by default") here, once. The reviewers were told not to repeat it per finding.
 
 ## 6. Aggregate and rank
+
+**Intent pass, done by you, first.** Read each finding's `impact` against the PR description. If the impact is an effect the description states as its goal or an accepted trade-off (a quieter log, a dropped alert it set out to drop, a behavior it says changes), drop the finding. Keep it only if the goal itself is wrong, and then rewrite it as a design finding about the goal. A rewording of the PR's own promise is not a risk.
 
 **Severity pass, done by you.** Read `references/severity.md`. For every finding, check its `risk` answers against the code and set the severity they support. Reviewers see one lens; you see the merge context, so likelihood and propagation are often yours to correct. Downgrade a critical or high whose `impact` is empty, hedged ("could cause issues") or purely theoretical. **Do not downgrade because the feature is off by default or flag-gated.** Code ships disabled to be switched on later, often by a config change with no second review. Judge each finding at the severity it carries once enabled. Being off changes neither the severity nor whether it blocks merge.
 
