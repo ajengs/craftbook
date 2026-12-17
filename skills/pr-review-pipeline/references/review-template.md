@@ -33,7 +33,7 @@ Reviewed commit: `{{HEAD_SHA}}` · Scope: {{full, or incremental since `{{PREVIO
 <<< findings.md, verbatim: outcome line, findings index, findings grouped by blocks merge / verification gaps / non-blocking, metadata block >>>
 ```
 
-`ONE_LINE_STATE` is one sentence: what changed since any previous review, and whether earlier findings are resolved. `OUTCOME_LINE` comes from the script. `RATIONALE` is two or three sentences citing finding IDs. The **Before production enablement** line lists `enablement_ids` from `aggregated.json`.
+`ONE_LINE_STATE` is one sentence: what changed since any previous review, and whether earlier findings are resolved. `OUTCOME_LINE` comes from the script. `RATIONALE` is two or three sentences citing finding IDs. The **Before production enablement** line lists switch-on prerequisites: non-blocking findings whose ask is a task outside the code (a runbook rule, a config or data check, monitoring). Leave it out when there are none. Never list a code fix there.
 
 Example opening:
 
@@ -68,7 +68,6 @@ What each part carries:
 - **Blocks merge:** `Yes` (blocks-merge), `Conditional (<condition>)` (blocks-merge until a check clears it), or `No`.
 - **Ask type:** what kind of response is wanted: `Code`, `Test`, `Docs`, `Confirm` (a decision the author makes), `Check` (something to look at before deciding). Combine when it really is both: `Check / code if affected`.
 - **Cost to address:** `Low`, `Medium` or `High`, from the `fix_cost` assessment.
-- **Before enablement** (optional, under the meta line): one short sentence when the risk can only happen once a switched-off feature is turned on. It changes neither severity nor Blocks merge.
 - **Finding:** what is wrong and the mechanism. Two or three sentences.
 - **Impact:** what happens in production, how often and to whom. One or two sentences.
 - **Ask:** the smallest change that removes the risk. Name a cheaper alternative only when it's a real option.
@@ -93,6 +92,6 @@ The six-question risk assessment behind each severity stays in `aggregated.json`
 | ⏳ **Wait for author** | Critical findings, or several highs that need author clarification, a design discussion or non-trivial rework. |
 | ❌ **Reject** | A fundamental design flaw, a data-safety risk (loss or corruption possible), a required migration that is missing, or a violation of core architecture principles. |
 
-**Mergeable is not enablement-ready.** A change can be safe to merge while still carrying work that must happen before the feature is switched on. The enablement notes say which, and the verdict lists them separately.
+**Mergeable is not enablement-ready.** A change can be safe to merge while switch-on still needs prerequisites outside the code: a runbook, a config check, monitoring. The verdict lists them separately. A code defect is never one of them: judged as if live, it either blocks merge or is acceptable in production.
 
 **Not yet enabled is not a discount.** Judge the PR at the state it will be in when live.

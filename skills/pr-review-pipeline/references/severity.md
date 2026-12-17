@@ -32,7 +32,7 @@ Adjustments:
 - **Silent is worse.** A failure nobody notices recovers no better than one that can't be undone. Move it up one level when nothing (log, metric, error) would surface it.
 - **Theoretical is not realistic.** If you can't name conditions that happen in a real deployment, it's medium at most.
 - **Contained and self-healing moves it down.** A wrong result the next scheduled run corrects is low unless something acts on it first.
-- **Off by default is not a discount.** Code that ships disabled gets switched on later, often by a config change with no second review. Judge it as it will be once it's on. Being off changes neither severity nor whether it blocks merge; the orchestrator adds a short enablement note instead.
+- **Off by default is not a discount.** Code that ships disabled gets switched on later, often by a config change with no second review. Judge it as it will be once it's on. Being off changes neither severity nor whether it blocks merge.
 - **Configuration varies.** "Works on the default configuration" is not "works". Consider the settings customers actually change.
 
 ## From cost to the ask
