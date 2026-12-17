@@ -1,6 +1,6 @@
 ---
 name: pr-review-pipeline
-description: Verdict-first pull request review that separates what blocks the merge from what must be fixed before a feature is switched on. Builds a commit-accurate diff, runs two or three specialist reviewers in parallel, calibrates severity, and writes a local review document with a suggested verdict. Use when the user names a PR by id or URL, or a branch range, and wants to know "can I merge this", "what would block this PR", or "review this PR before I approve". Works with any git host. Writes a local file and does not post to the PR.
+description: Verdict-first pull request review that says what blocks the merge, judged as if the feature is live, and what has to be in place before it is switched on. Builds a commit-accurate diff, runs two or three specialist reviewers in parallel, sets each finding's severity from a risk assessment (conditions, likelihood, consequence, propagation, recovery, cost to fix), and writes a local review document with a suggested verdict. Use when the user names a PR by id or URL, or a branch range, and wants to know "can I merge this", "what would block this PR", or "review this PR before I approve". Works with any git host, standalone or as Artifex's P4 reviewer. Writes a local file; posts findings and votes on the PR only when the user asks, then watches the blocker threads and re-reviews until no blocker is left.
 ---
 
 # PR review pipeline
@@ -8,11 +8,11 @@ description: Verdict-first pull request review that separates what blocks the me
 Two or three specialist reviewers read the same diff in parallel. You merge their findings, calibrate severity, and write one review that leads with the verdict. What makes this better than "just review the PR":
 
 1. **A correct diff.** Most bad automated reviews reviewed the wrong bytes. Step 2 prevents that.
-2. **Severity that survives contact with reality.** An ungrounded "high" trains the author to ignore the review.
+2. **Severity that survives contact with reality.** Every finding answers the same six risk questions (`references/severity.md`), and the ask is priced against what the fix would cost us to own. An ungrounded "high" trains the author to ignore the review.
 3. **Findings grouped by what the reader must do**, not by who found them or how bad they are.
 4. **A decision, not a transcript.** The review answers "can I merge" and "what do I owe before it ships", and keeps the rest as evidence.
 
-**Scope:** this writes a local review file and reports to the user. It does not post to the PR. If the user wants the findings on the PR, they copy them across, or ask explicitly and you post as a separate action.
+**Scope:** this writes a local review file and reports to the user. It posts to the PR only when the user asks (step 10), and then runs the later rounds on its own. Under Artifex (P4) it never posts or watches: the umbrella owns PR threads and review rounds.
 
 ## Setup
 
@@ -21,7 +21,7 @@ Two or three specialist reviewers read the same diff in parallel. You merge thei
 - **Project notes:** if the repo has review notes (`.review/notes.md`) or conventions in `AGENTS.md` or `CLAUDE.md`, take the parts that matter for review and pass them to the reviewers as PROJECT NOTES. Otherwise leave the section out.
 - **Requirements (optional):** acceptance criteria or specs the change must satisfy. If given, they go to the reviewers, who report each as covered, partly covered or not covered, and raise a finding for any not covered.
 - **Previous review (optional):** the path of an earlier review of this PR. If given, later rounds review only what changed since it (see step 2).
-- Track the nine steps below with a todo list.
+- Track the steps below with a todo list (step 10 only when the user asks to post).
 
 ## 1. PR source
 
@@ -37,7 +37,7 @@ Get these however the environment offers them (a CLI, an MCP, an API, or the use
 4. **Sanity-check** the diff's scope against the commit messages and description. "Updated 6 call sites" with 50 changed hunks means the range is wrong: re-derive it before going on.
 5. If the diff is over about 20,000 characters, truncate it and say so in the review.
 
-**Incremental rounds.** If a previous review is given, read the commit it reviewed (the "Reviewed commit" line). If that commit is an ancestor of the current source head (`git merge-base --is-ancestor <reviewed> origin/<source>`), diff only `<reviewed>..origin/<source>`, embed only the files that diff touches, and give the reviewers the previous review's blocks-merge and before-enablement findings to verify. If it isn't an ancestor (the branch was rebased or force-pushed), fall back to the full diff and say so. Either way, record the head commit you reviewed.
+**Incremental rounds.** If a previous review is given, read the commit it reviewed (the "Reviewed commit" line). If that commit is an ancestor of the current source head (`git merge-base --is-ancestor <reviewed> origin/<source>`), diff only `<reviewed>..origin/<source>`, embed only the files that diff touches, and give the reviewers the previous review's blocks-merge findings to verify. If it isn't an ancestor (the branch was rebased or force-pushed), fall back to the full diff and say so. Either way, record the head commit you reviewed.
 
 ## 3. Build the context
 
@@ -47,7 +47,7 @@ Get these however the environment offers them (a CLI, an MCP, an API, or the use
 
 ## 4. Run the reviewers
 
-Read `references/reviewer-prompts.md`. Assemble each prompt as shared preamble plus one lens, and send them **in one message** so they run concurrently.
+Read `references/reviewer-prompts.md`. The shared preamble carries the risk assessment from `references/severity.md` in short form, so the reviewers don't need the file. Assemble each prompt as shared preamble plus one lens, and send them **in one message** so they run concurrently.
 
 | Reviewer | When | Tool calls |
 |---|---|---|
@@ -65,38 +65,82 @@ Write the PR summary: four or five sentences grounded in the diff and commit mes
 
 ## 6. Aggregate and rank
 
-**Severity pass, done by you.** For every critical or high finding, read its `blast_radius`. Downgrade one level if it is empty, hedged ("could cause issues") or purely theoretical. **Do not downgrade because the feature is off by default or flag-gated.** Code ships disabled to be switched on later, often by a config change with no second review. Judge each finding at the severity it carries once enabled.
+**Severity pass, done by you.** Read `references/severity.md`. For every finding, check its `risk` answers against the code and set the severity they support. Reviewers see one lens; you see the merge context, so likelihood and propagation are often yours to correct. Downgrade a critical or high whose `impact` is empty, hedged ("could cause issues") or purely theoretical. **Do not downgrade because the feature is off by default or flag-gated.** Code ships disabled to be switched on later, often by a config change with no second review. Judge each finding at the severity it carries once enabled. Being off changes neither the severity nor whether it blocks merge.
+
+**Ask pass, done by you.** Check each ask against its `fix_cost`. If the fix costs more to own than the risk it removes, rewrite the ask toward docs, a guard or an explicit acceptance, and set `ask_type` and `cost_to_address` to match. Every blocks-merge finding needs a `done_when`.
 
 **Action class, done by you.** Add `action_class` to every finding. It depends on merge context the reviewers never saw: whether this is a stacked draft, what the target feeds, what ships next.
 
 | Class | Means |
 |---|---|
-| `blocks-merge` | Cannot merge until fixed |
-| `before-enablement` | Safe to merge; fix before the feature is switched on |
+| `blocks-merge` | Cannot merge until fixed. If it blocks only until a check clears it ("if deployed configs are affected"), also set `merge_condition` to that condition: it renders as `Blocks merge: Conditional` |
 | `verification` | A test or coverage gap: nothing is known broken, but nothing proves it isn't |
-| `cleanup` | Advisory, author's discretion |
+| `non-blocking` | Doesn't block merge: fix as agreed, or at the author's discretion |
+
+**Blocks merge is decided as if the feature is live.** A flag never turns a blocker into a non-blocker: a code defect is either a blocker or acceptable in production, so there is no "merge now, fix before switch-on" for code.
 
 **Then run the script**, which does dedup, ranking, counting, IDs and rendering deterministically:
 
 ```bash
 # save each reviewer's JSON block as <reviewer-name>.json in a temp dir first
-python scripts/aggregate_findings.py <temp-dir> --json-out <temp-dir>/aggregated.json --md-out <temp-dir>/findings.md
+python scripts/aggregate_findings.py <temp-dir> --json-out <temp-dir>/aggregated.json --md-out <temp-dir>/findings.md --posts-out <temp-dir>/posts.json
 ```
 
-Read its warnings, fix the JSON and rerun. For duplicate findings with conflicting action classes, the script keeps the strictest class and reports the conflict for you to resolve. Every finding needs an exact line number. If a reviewer returned `null`, find the line in the pre-loaded content.
+Read its warnings (missing risk answers, a missing ask or `done_when`, an invalid `cost_to_address`), fix the JSON and rerun. For duplicate findings with conflicting action classes, the script keeps the strictest class and reports the conflict for you to resolve. Every finding needs an exact line number. If a reviewer returned `null`, find the line in the pre-loaded content.
 
 The script exits with an error if zero reviewer files are usable. If only some are usable, it preserves their findings and marks the outcome as incomplete in both reports. Recover the missing reviewer output if possible. If the coverage gap remains, identify the affected reviewer and scope in the verdict and the handoff.
 
-**Keep the raw reviewer JSON.** Copy the temp folder's reviewer files to `<review-dir>/<review-file-name-without-extension>.reviewers/`, so a later check can measure which reviewer found what. Copy `aggregated.json` there too: the next round reads the findings from it.
+**Keep the raw reviewer JSON.** Copy the temp folder's reviewer files to `<review-dir>/<review-file-name-without-extension>.reviewers/`, so a later check can measure which reviewer found what. Copy `aggregated.json` and `posts.json` there too: the next round reads the findings from them.
 
 ## 7. Decide the verdict
 
-Pick one of the four verdicts using the criteria in `references/review-template.md`. Produce: the label with the **target branch named in it**, a one-line state sentence (what changed since any previous review), a two or three sentence rationale citing finding IDs, and **two separate ID lists**: what blocks the merge, and what must be fixed before production enablement. Keeping those two apart is most of the verdict's value. A verdict must never rest on "the flag is off". Base any merge recommendation on the coverage actually obtained.
+Pick one of the four verdicts using the criteria in `references/review-template.md`. Produce: the label with the **target branch named in it**, a one-line state sentence (what changed since any previous review), a two or three sentence rationale citing finding IDs, and **two separate ID lists**: what blocks the merge, and the switch-on prerequisites. A switch-on prerequisite is a non-blocking finding whose ask is a task outside the code that must be done before the feature is turned on: a runbook rule, a check of existing configuration or data, monitoring, a migration run. Pick them yourself from the findings; none when the PR turns the feature on by default. Never list a code fix there. Keeping those two apart is most of the verdict's value. A verdict must never rest on "the flag is off". Base any merge recommendation on the coverage actually obtained.
 
 ## 8. Write the document
 
-Write it yourself from `references/review-template.md`, in one pass, to `<review-dir>/PR-<id>-<title-slug>-<YYYY-MM-DD>.md` (title lowercased, spaces to hyphens, special characters stripped, 40 characters at most). If the user has a writing-style guide, apply it to the verdict, summary and rationale only. **Put the verdict block at the top**, above the summary. **Splice `findings.md` in verbatim**: don't re-rank, re-word, re-severity or drop findings.
+Write it yourself from `references/review-template.md`, in one pass, to `<review-dir>/PR-<id>-<title-slug>-<YYYY-MM-DD>.md` (title lowercased, spaces to hyphens, special characters stripped, 40 characters at most). If the user has a writing-style guide, apply it to the verdict, summary and rationale only. **Put the verdict block at the top**, above the summary. **Splice `findings.md` in verbatim**: don't re-rank, re-word, re-severity or drop findings. Every finding renders as Anchor, a Severity / Blocks merge / Ask type / Cost to address line, then Finding, Impact, Ask and Done when. If a finding reads long, fix its JSON and rerun the script rather than editing the document.
 
 ## 9. Report back
 
-In chat, result first: the verdict, the outcome line from the script, the review file path, and one line for each `blocks-merge` and `before-enablement` finding. Mention any coverage gap (a reviewer's `budget_exceeded`, a truncated diff). Don't preview verification or cleanup items: they are in the file.
+In chat, result first: the verdict, the outcome line from the script, the review file path, and one line for each `blocks-merge` finding and each switch-on prerequisite. Mention any coverage gap (a reviewer's `budget_exceeded`, a truncated diff). Don't preview the other findings: they are in the file.
+
+## 10. Post and watch (only when the user asks)
+
+The user asking to post the review is the go-ahead for round 1. Later rounds post on their own.
+
+**Post.** For each entry in `posts.json`, post `body` as is under its anchor: a line comment on `file` at `line`, on the new version of the file. A finding with no line becomes a PR-level comment. Don't post the summary, the verdict or the review document. Record each blocking finding's thread id (on GitHub, the comment id; `kind: "issue"` for a PR-level comment).
+
+**Vote** under the user's own account (the authenticated CLI or MCP identity), from the findings, not the verdict label:
+
+| Findings | Azure DevOps vote | GitHub review |
+|---|---|---|
+| Any blocks-merge, conditional included | Waiting for author | Request changes |
+| Only non-blocking ones | Approved with suggestions | Approve |
+| None | Approved | Approve |
+
+GitHub has no "with suggestions" vote, and refuses a review on your own PR: say so rather than working around it.
+
+**No blockers:** stop after the vote. **Blockers:** write `<review-dir>/<review-file-name-without-extension>.watch.json` (schema in `scripts/watch_pr.py`) with the host, the PR, `round: 1`, `max_rounds: 3` and the blocker threads. Then:
+
+```bash
+python scripts/watch_pr.py sync --state <watch.json>
+python scripts/watch_pr.py poll --state <watch.json> --interval 3600   # as a background command
+```
+
+Run `poll` with `run_in_background` (or the environment's equivalent background command that notifies on exit). It checks hourly by default (the user can set another interval), stays silent, and exits only with something to act on, so the session wakes once per actionable event. Don't use a scheduled prompt, a cron job or a polling agent: those wake the session on every check. The watch ends with the session; to resume one, rerun `poll` (never `sync` first, which would mark missed replies as seen).
+
+**On wake,** read the JSON line:
+
+- `author_update`: the PR author replied on or changed the status of a blocker thread. If there are no new commits and no reply argues a finding is resolved ("will do", a question), answer any question, `sync`, and poll again: it doesn't count as a round. Otherwise run the next round:
+  1. Review incrementally against the previous review (step 2, Incremental rounds), with the author's replies on each blocker thread as input. A reply can resolve a finding by explanation.
+  2. Reply on each blocker thread: "Verified fixed in `<sha>`." or what is still missing, in one or two sentences. Leave thread status to the author.
+  3. Post new findings as in Post, with no go-ahead needed, and update the vote by the same table.
+  4. Write that round's review document (step 8) and increment `round`.
+  5. No blockers left: the vote is now Approve, or Approve with suggestions while non-blocking threads are still open. Stop watching and report.
+  6. Blockers left and `round` below `max_rounds`: update the blocker threads (drop verified ones, add new blockers), `sync`, and poll again.
+  7. Blockers left after round 3: stop watching and escalate to the user with the open blockers, their threads and what the author said. The vote stays Waiting for author.
+- `pr_closed`: stop and tell the user the PR was merged or closed.
+- `no_activity`: no author update within `--max-wait` (seven days by default). Tell the user and ask whether to keep watching.
+- `fetch_failed`: tell the user the error. Don't restart the watch until it's fixed.
+
+Report only these wakes, round results and the final vote. A check that found nothing is never reported.

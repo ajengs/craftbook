@@ -47,24 +47,52 @@ finding, say in reviewer_summary whether it is resolved, still open, or no longe
 applicable, checking the current code where the diff doesn't show it. Raise a finding only
 for one that is still open, and for new problems this diff introduces.
 
-SEVERITY CALIBRATION. Apply this before assigning any severity.
-- Start one level below your instinct and promote only with a concrete justification.
-- critical or high needs a non-empty blast_radius: the production scenario, what
-  triggers it, who is affected, how often. "Could cause problems" is not a blast radius.
-  If you can't write it concretely, the finding is medium at most.
+RISK ASSESSMENT. Answer these for every finding before you pick a severity. A few words
+each, in the finding's "risk" object:
+- conditions: under what conditions can the scenario occur?
+- likelihood: how likely are those conditions in practice? common, occasional, rare or
+  theoretical, and why.
+- consequence: how severe is the result when it happens?
+- propagation: how far does it spread? One record, one feature or tenant, every tenant,
+  or persisted downstream.
+- recovery: how easily does the system recover, and would anyone notice?
+- fix_cost: what would addressing it cost? Change size, added complexity, new failure
+  modes the fix opens, and what we'd have to maintain from then on.
+
+SEVERITY. Set it from the first five answers, never from fix_cost.
+- critical: data loss or corruption, a security gap or an outage, under common or
+  occasional conditions, spreading past one record or hard to recover.
+- high: a serious consequence under realistic conditions, or data loss under rare but
+  real conditions when it is silent or needs repair to undo.
+- medium: wrong behavior that is contained or easy to recover from, or a serious
+  consequence that needs unlikely conditions.
+- low: degraded performance, duplicate work that self-heals, a misleading log, docs
+  that disagree with the code. info: no runtime consequence.
+- Silent failures move up one level. Theoretical conditions cap it at medium.
 - Off by default is NOT a discount. Code that ships disabled was merged to be turned on
   later, often by a config change with no second review. Rate each finding at the
   severity it carries once the feature is enabled.
-- Safe today but fragile for future changes: medium. A convention violation with no
-  runtime impact: low or info.
+- critical or high needs an impact that names the production scenario, what triggers
+  it, who is affected and how often. "Could cause problems" is not an impact. If you
+  can't write it concretely, the finding is medium at most.
 
-PROSE BUDGET. This is a hard limit.
-- description: two sentences at most. What is wrong, and the mechanism.
-- blast_radius: one sentence. The concrete consequence at scale.
-- suggestion: one imperative sentence.
+THE ASK. Make it proportional. fix_cost against the risk decides it:
+- Cheap fix, any real risk: ask for the code fix.
+- Expensive fix, high risk: ask for the smallest version that removes the risk.
+- Expensive fix, contained risk: ask for docs, a guard, a log line or an explicit
+  acceptance, and say why the full fix isn't worth owning.
+- If the fix opens a new failure mode (a lock, a retry loop, a second source of truth),
+  name it in the ask.
+
+PROSE BUDGET. This is a hard limit. Main points only.
+- title: 60 characters at most. The defect in plain words, not the method name.
+- finding: two or three sentences. What is wrong, and the mechanism.
+- impact: one or two sentences. What happens in production, how often, to whom.
+- ask: one or two sentences. Name an alternative only when it is a real option.
+- done_when: one sentence. The observable condition that closes it.
 - Don't restate context true of the whole PR ("the flag is off", "this logic is
   necessary"). It is written once in the summary.
-- Don't narrate how you found it.
+- Don't narrate how you found it, and don't retell the code's history.
 
 OUTPUT
 Return ONLY one JSON block, fenced with triple backticks and tagged json:
@@ -77,20 +105,26 @@ Return ONLY one JSON block, fenced with triple backticks and tagged json:
     {
       "severity": "critical|high|medium|low|info",
       "category": "<short string>",
-      "title": "<80 characters at most>",
-      "description": "<what is wrong and why it matters>",
-      "blast_radius": "<critical or high only>",
-      "suggestion": "<specific fix>",
+      "title": "<60 characters at most>",
+      "finding": "<what is wrong, and the mechanism>",
+      "impact": "<what happens in production>",
+      "ask": "<the proportional fix>",
+      "ask_type": "Code|Test|Docs|Confirm|Check, combined when it is both, e.g. Check / code if affected",
+      "done_when": "<what closes it>",
+      "cost_to_address": "low|medium|high",
+      "risk": {
+        "conditions": "...", "likelihood": "...", "consequence": "...",
+        "propagation": "...", "recovery": "...", "fix_cost": "..."
+      },
       "file": "<path relative to the repo root>",
-      "line": <integer, or null only if genuinely unlocatable>,
-      "code_snippet": "<1-3 lines, or null>"
+      "line": <integer, or null only if genuinely unlocatable>
     }
   ]
 }
 
 An empty findings array is a legitimate answer. Don't manufacture findings.
-Don't set action_class: whether a finding blocks the merge or only blocks enablement
-depends on merge context you don't have. Make "category" accurate, because it is what
+Don't set action_class: whether a finding blocks the merge depends on merge context you
+don't have. Make "category" accurate, because it is what
 the orchestrator classifies from.
 ```
 
@@ -122,7 +156,7 @@ PERFORMANCE
 - Allocations or repeated work on a hot path. Unbounded growth.
 - Batch sizes: too small means round trips, too large means timeouts.
 
-Performance blast radius must be quantitative: the hot path, the measurable cost, and the
+Performance impact must be quantitative: the hot path, the measurable cost, and the
 scale at which it matters. A theoretical cost on a cold path is low or info.
 ```
 
@@ -182,7 +216,7 @@ WIRING
 MIGRATIONS AND VERSIONING
 - Does the change need a data migration, version step or changelog entry that is missing?
 
-The blast radius must name the concrete breakage: which path fails because a registration
+The impact must name the concrete breakage: which path fails because a registration
 is missing, which data is left inconsistent because a migration is absent. A missing
 description on a new setting is low.
 ```
