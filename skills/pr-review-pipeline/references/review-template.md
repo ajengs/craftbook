@@ -90,6 +90,7 @@ The six-question risk assessment behind each severity stays in `aggregated.json`
 - State shared context once, in the summary, not inside findings.
 - The summary answers four questions and stops. Don't walk the architecture.
 - Write what is true and what to do, not how it was discovered.
+- Code goes in backticks, in the summary, verdict and findings alike: types, methods, members, parameters, file names, config or parameter keys, and literal strings. Error numbers, product names and plain prose stay unformatted. Example: "6005 and 18401 via `IsServerUnavailableException`", "single-error `SqlException`s". A finding that comes back without them is fixed in its JSON and the script rerun, not edited in the document.
 
 ## Verdict criteria
 

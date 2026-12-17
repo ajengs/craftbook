@@ -100,6 +100,11 @@ PROSE BUDGET. This is a hard limit. Main points only.
 - Don't restate context true of the whole PR ("the flag is off", "this logic is
   necessary"). It is written once in the summary.
 - Don't narrate how you found it, and don't retell the code's history.
+- Wrap code in backticks in every text field: types, methods, members, parameters,
+  variables, file names, config or parameter keys, and literal strings or messages
+  ("`IsTransientConnectionError`", "single-error `SqlException`s"). Leave plain prose,
+  error numbers and product names (SQL Server, Redis) unformatted. Never use triple
+  backticks inside a field.
 
 OUTPUT
 Return ONLY one JSON block, fenced with triple backticks and tagged json:
