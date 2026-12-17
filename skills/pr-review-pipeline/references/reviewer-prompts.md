@@ -105,6 +105,10 @@ PROSE BUDGET. This is a hard limit. Main points only.
   ("`IsTransientConnectionError`", "single-error `SqlException`s"). Leave plain prose,
   error numbers and product names (SQL Server, Redis) unformatted. Never use triple
   backticks inside a field.
+- Explain every error code, status code or SqlState in a few words the first time it
+  appears in a finding: "6005 (shutdown in progress)", "-2 (SqlClient timeout)",
+  "28P01 (wrong password)". Later mentions in the same finding stay bare. Each finding
+  explains its own codes, because findings are posted as separate comments.
 
 OUTPUT
 Return ONLY one JSON block, fenced with triple backticks and tagged json:
