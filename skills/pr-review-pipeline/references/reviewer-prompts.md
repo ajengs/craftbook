@@ -2,7 +2,7 @@
 
 Assemble each prompt as **shared preamble + one lens**. The preamble is the same for all reviewers. Substitute every `{{PLACEHOLDER}}` before sending. Leave out the PROJECT NOTES block when there are none.
 
-Placeholders: `{{TOOL_BUDGET}}`, `{{PR_TITLE}}`, `{{PR_DESCRIPTION}}`, `{{SOURCE_BRANCH}}`, `{{TARGET_BRANCH}}`, `{{CHANGED_FILES}}`, `{{DIFF}}`, `{{EMBEDDED_FILE_CONTENTS}}`, `{{PROJECT_NOTES}}`, `{{REQUIREMENTS}}`, `{{PREVIOUS_FINDINGS}}`, `{{REVIEWER_NAME}}`.
+Placeholders: `{{TOOL_BUDGET}}`, `{{PR_TITLE}}`, `{{PR_DESCRIPTION}}`, `{{SOURCE_BRANCH}}`, `{{TARGET_BRANCH}}`, `{{CHANGED_FILES}}`, `{{DIFF}}`, `{{EMBEDDED_FILE_CONTENTS}}`, `{{PROJECT_NOTES}}`, `{{REQUIREMENTS}}`, `{{AREA}}`, `{{PREVIOUS_FINDINGS}}`, `{{REVIEWER_NAME}}`.
 
 ---
 
@@ -26,6 +26,11 @@ PR CONTEXT
 - Source branch: {{SOURCE_BRANCH}} -> {{TARGET_BRANCH}}
 - Changed files: {{CHANGED_FILES}}
 
+YOUR AREA (large PRs only; leave out otherwise):
+{{AREA}}
+The DIFF below holds only this area. Other reviewers have the rest. When a problem depends on
+code in another area, read that code and report the problem; don't assume it's covered.
+
 DIFF:
 {{DIFF}}
 
@@ -38,21 +43,32 @@ PROJECT NOTES:
 REQUIREMENTS THE CHANGE MUST SATISFY (logic-reviewer only; leave out when none were given):
 {{REQUIREMENTS}}
 For each requirement, say in reviewer_summary whether it is covered, partly covered or not
-covered by this change. Raise a finding for each one that is not covered.
+covered by this change. Raise a finding for each one that is not covered or that the code
+contradicts, even if the contradiction looks deliberate. When something written shows this
+exact behavior was chosen (a commit message, a PR thread, a document), put it in
+"choice_evidence" with its date. A passing test is not evidence: tests can pin a bug.
 
 PREVIOUS FINDINGS TO VERIFY (incremental rounds only; leave out for a first review):
 {{PREVIOUS_FINDINGS}}
 The DIFF above contains only the commits since the previous review. For each previous
 finding, say in reviewer_summary whether it is resolved, still open, or no longer
-applicable, checking the current code where the diff doesn't show it. Raise a finding only
-for one that is still open, and for new problems this diff introduces.
+applicable, checking the current code where the diff doesn't show it. Check every place its
+"also_checked" list names, not only the anchor: one that still has the problem keeps the
+finding open. Raise a finding only for one that is still open, and for new problems this
+diff introduces.
 
 INTENT CHECK. Before raising a finding, compare its impact with the PR description. A
 consequence the description names as the goal or as an accepted trade-off is not a
 finding: note in reviewer_summary that you checked it and it is intended. If you think the
 goal or the trade-off itself is wrong, raise that as a design finding against the goal,
-not against its side effect. Pointers added to your lens name places to look, not
+not against its side effect. This doesn't apply to a contradicted requirement: always raise
+that one. Pointers added to your lens name places to look, not
 outcomes to find; "nothing wrong here" is a valid answer to each of them.
+
+SAME PROBLEM ELSEWHERE. For every critical or high finding, and any finding whose pattern
+is likely to repeat, search for the same problem in other callers, sibling classes and
+parallel code paths. List the places you checked in "also_checked" and say which have it.
+Raise one finding for all of them, not one each. If you ran out of budget, say what is left.
 
 RISK ASSESSMENT. Answer these for every finding before you pick a severity. A few words
 each, in the finding's "risk" object:
@@ -88,6 +104,8 @@ THE ASK. Make it proportional. fix_cost against the risk decides it:
 - Expensive fix, high risk: ask for the smallest version that removes the risk.
 - Expensive fix, contained risk: ask for docs, a guard, a log line or an explicit
   acceptance, and say why the full fix isn't worth owning.
+- If the fix adds stored state, a table or queue, a background job or a processing step,
+  say so in the ask and name the smallest alternative that removes the risk.
 - If the fix opens a new failure mode (a lock, a retry loop, a second source of truth),
   name it in the ask.
 
@@ -96,6 +114,7 @@ PROSE BUDGET. This is a hard limit. Main points only.
 - finding: two or three sentences. What is wrong, and the mechanism.
 - impact: one or two sentences. What happens in production, how often, to whom.
 - ask: one or two sentences. Name an alternative only when it is a real option.
+- also_checked: one or two sentences. The places, and which have the problem.
 - done_when: one sentence. The observable condition that closes it.
 - Don't restate context true of the whole PR ("the flag is off", "this logic is
   necessary"). It is written once in the summary.
@@ -126,6 +145,8 @@ Return ONLY one JSON block, fenced with triple backticks and tagged json:
       "impact": "<what happens in production>",
       "ask": "<the proportional fix>",
       "ask_type": "Code|Test|Docs|Confirm|Check, combined when it is both, e.g. Check / code if affected",
+      "also_checked": "<other places searched for the same problem, and which have it>",
+      "choice_evidence": "<only for a contradicted requirement: the written proof and its date>",
       "done_when": "<what closes it>",
       "cost_to_address": "low|medium|high",
       "risk": {

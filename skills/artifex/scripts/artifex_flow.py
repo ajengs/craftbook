@@ -526,7 +526,8 @@ def p4_result(state, run, env, ev):
     label = f"Review round {run.get('round') or review['rounds']}"
     if review["mode"] != "initial":
         label += f" ({review['mode'].replace('_', ' ')})"
-    if status in ("completed", "changes_requested"):
+    open_decision = status == "needs_decision" and env.get("head")
+    if status in ("completed", "changes_requested") or open_decision:
         review["last_reviewed_head"] = env["head"]
         review["last_review"] = artifacts
     if status == "completed":
@@ -550,7 +551,12 @@ def p4_result(state, run, env, ev):
         request(state, "P3", "p4", artifacts)
         return [checkpoint("changes_requested", f"{label}: {env['findings']} finding(s); rework queued",
                            artifacts=artifacts)]
-    return _stop(state, run, env, f"{label} is {status}")
+    out = _stop(state, run, env, f"{label} is {status}")
+    if open_decision and review["rounds"] >= review["cap"]:
+        out.append(halt(state, "review_cap",
+                        f"{label} ended with open decisions and the {review['mode'].replace('_', ' ')} cap of "
+                        f"{review['cap']} round(s) is reached", run_id=env["run_id"], artifacts=artifacts))
+    return out
 
 
 def _verification_tests_pushed(state, env):
@@ -1072,8 +1078,10 @@ def check_shape(state: dict, run: dict, env: dict, mdir: Path) -> list:
         problems.append(f"phase is {env.get('phase')!r}, expected {phase}")
     if status not in STATUSES[phase]:
         return problems + [f"status {status!r} is not valid for {phase}"]
-    worked = status in ("completed", "changes_requested")
     head = env.get("head")
+    # A finished review that needs a decision still names what it reviewed.
+    worked = (status in ("completed", "changes_requested")
+              or (phase == "P4" and status == "needs_decision" and head is not None))
     if (worked or env.get("pushed_head")) and not (isinstance(head, str) and SHA_RE.match(head)):
         problems.append("head must be the full commit SHA" + ("" if worked else
                         "; a result with pushed_head names the head its tests ran on"))

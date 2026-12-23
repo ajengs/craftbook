@@ -22,10 +22,10 @@ class AggregateFindingsTests(unittest.TestCase):
             json.dumps({"reviewer": name, "findings": findings}), encoding="utf-8"
         )
 
-    def aggregate(self):
+    def aggregate(self, *extra):
         return subprocess.run(
             [sys.executable, str(SCRIPT), str(self.root), "--json-out", str(self.json_output),
-             "--md-out", str(self.markdown_output)],
+             "--md-out", str(self.markdown_output), *extra],
             capture_output=True, text=True, check=False,
         )
 
@@ -102,6 +102,7 @@ class AggregateFindingsTests(unittest.TestCase):
             "finding": "The delete removes the producer's row.",
             "impact": "That edit isn't indexed until the record changes again, every minute.",
             "ask": "Bump the pending row's DateAdded.", "ask_type": "Code",
+            "also_checked": "The migration copy has it too; the flush doesn't.",
             "done_when": "A race test shows the request still queued.", "cost_to_address": "LOW",
             "risk": {f: "x" for f in ("conditions", "likelihood", "consequence",
                                       "propagation", "recovery", "fix_cost")},
@@ -114,7 +115,7 @@ class AggregateFindingsTests(unittest.TestCase):
         self.assertIn("**Anchor:** `src/Queue/Transfer.cs`, line 248", markdown)
         self.assertIn("**Severity:** High | **Blocks merge:** Yes | **Ask type:** Code "
                       "| **Cost to address:** Low", markdown)
-        for label in ("Finding", "Impact", "Ask", "Done when"):
+        for label in ("Finding", "Impact", "Ask", "Also checked", "Done when"):
             self.assertIn(f"**{label}:**", markdown)
         self.assertIn("| H1 | Transfer can lose a late request | High | Yes | Code |", markdown)
 
@@ -147,6 +148,71 @@ class AggregateFindingsTests(unittest.TestCase):
         self.assertIn("a conditional merge blocker must be classed blocks-merge", run.stderr)
         self.assertIn("cost_to_address 'huge'", run.stderr)
 
+    def finding(self, title, action, **extra):
+        return {"title": title, "severity": "medium", "action_class": action, **extra}
+
+    def posts(self, *findings, round_number):
+        self.write("logic", list(findings))
+        # Outside the input folder, or a second run would read it as a reviewer.
+        with tempfile.TemporaryDirectory() as out:
+            path = Path(out) / "posts.json"
+            run = self.aggregate("--posts-out", str(path), "--round", str(round_number))
+            self.assertEqual(run.returncode, 0, run.stderr)
+            return json.loads(path.read_text(encoding="utf-8"))
+
+    def test_decision_holds_the_merge_without_counting_as_a_blocker(self):
+        post, = self.posts(self.finding("Spec says otherwise", "needs-decision",
+                                        choice_evidence="Commit abc, 10 Dec; spec approved 16 Dec."),
+                           round_number=1)
+        self.assertTrue(post["blocks_merge"])
+        report = self.report()
+        self.assertEqual(report["action_counts"]["blocks-merge"], 0)
+        self.assertEqual(report["outcome_line"], "**1** needing a decision")
+        markdown = self.markdown_output.read_text(encoding="utf-8")
+        self.assertIn("**Blocks merge:** Until decided", markdown)
+        self.assertIn("**Proof it was chosen:** Commit abc", markdown)
+
+    def test_missing_proof_and_missing_search_are_reported(self):
+        self.write("logic", [self.finding("No proof", "needs-decision"),
+                             self.finding("Not searched", "blocks-merge")])
+        run = self.aggregate()
+        self.assertIn("'No proof' is needs-decision with no choice_evidence", run.stderr)
+        self.assertIn("'Not searched' has no also_checked", run.stderr)
+
+    def test_reports_when_earlier_fixes_caused_most_blockers(self):
+        fix = self.finding("A", "blocks-merge", origin="from-fix")
+        cases = [
+            ([fix, dict(fix, title="B"), self.finding("C", "blocks-merge", origin="new")], 2, True),
+            ([fix, self.finding("C", "blocks-merge", origin="new")], 2, False),
+            ([fix], 2, False),
+            ([fix, dict(fix, title="B", action_class="non-blocking")], 2, False),
+            ([fix, dict(fix, title="B")], 1, False),
+        ]
+        for findings, round_number, expected in cases:
+            with self.subTest(findings=len(findings), round=round_number):
+                self.write("logic", findings)
+                run = self.aggregate("--round", str(round_number))
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(self.report()["blockers_mostly_from_fixes"], expected)
+                self.assertEqual("Earlier fixes caused" in self.markdown_output.read_text(encoding="utf-8"),
+                                 expected)
+
+    def test_origin_is_required_from_round_two(self):
+        self.write("logic", [self.finding("A", "non-blocking")])
+        self.assertNotIn("has origin", self.aggregate().stderr)
+        self.assertIn("'A' has origin 'missing'", self.aggregate("--round", "2").stderr)
+
+    def test_later_rounds_post_non_blocking_findings_as_one_comment(self):
+        findings = [self.finding("Blocker", "blocks-merge", file="a.py", line=1),
+                    self.finding("Gap", "verification", file="b.py", line=2),
+                    self.finding("Nit", "non-blocking", file="c.py", line=3)]
+        self.assertEqual(len(self.posts(*findings, round_number=1)), 3)
+        blocker, rest = self.posts(*findings, round_number=2)
+        self.assertEqual((blocker["file"], blocker["blocks_merge"]), ("a.py", True))
+        self.assertEqual((rest["file"], rest["blocks_merge"]), (None, False))
+        for text in ("Gap", "`b.py`, line 2", "Nit", "`c.py`, line 3"):
+            self.assertIn(text, rest["body"])
+
     def test_retired_classes_read_as_non_blocking(self):
         self.write("logic", [
             {"title": "Old enablement item", "severity": "medium",
@@ -158,6 +224,6 @@ class AggregateFindingsTests(unittest.TestCase):
         run = self.aggregate()
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(self.report()["action_counts"],
-                         {"blocks-merge": 0, "verification": 0, "non-blocking": 2})
+                         {"blocks-merge": 0, "needs-decision": 0, "verification": 0, "non-blocking": 2})
         markdown = self.markdown_output.read_text(encoding="utf-8")
         self.assertNotIn("Before enablement", markdown)

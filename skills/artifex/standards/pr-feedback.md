@@ -35,6 +35,7 @@ Don't act on these alone. Present them to the user with the outcome and a sugges
 - feedback written by a human that needs a decision, or a change beyond a verified trivial one
 - a comment you can't confidently classify, which you treat as human-written
 - a fix that goes beyond the PR's scope or carries real risk
+- a large fix, as `policies/core.md` (Design decisions) defines it
 - two findings that need contradictory changes
 - architectural, style or process decisions
 - findings that need another PR to land first

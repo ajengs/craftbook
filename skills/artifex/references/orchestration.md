@@ -152,9 +152,9 @@ Every P3–P6 worker writes this JSON to its assigned `result_path`. On Codex, i
 |---|---|---|
 | `run_id`, `phase` | Always | As given in the spawn |
 | `status` | Always | `completed`, `changes_requested`, `blocked`, `needs_decision` or `inconclusive` (P3 has only the first, third and fourth) |
-| `head` | `completed`, `changes_requested` | The full SHA that was pushed (P3), reviewed (P4) or tested (P5, P6) |
+| `head` | `completed`, `changes_requested`, and P4 `needs_decision` after a finished review | The full SHA that was pushed (P3), reviewed (P4) or tested (P5, P6) |
 | `pr_url` | P3 `completed` | The PR |
-| `artifacts` | P4–P6 with a verdict | Paths to the review or report, relative to the milestone folder |
+| `artifacts` | P4–P6 with a verdict, and P4 `needs_decision` with a `head` | Paths to the review or report, relative to the milestone folder |
 | `findings` | P4 `changes_requested` | Number of blocks-merge findings, at least 1 |
 | `scenarios` | P5, P6 with a verdict | `{"V1": "pass" \| "fail" \| "inconclusive" \| "invalid"}`, every assigned scenario |
 | `route` | P5 `changes_requested` | `P3`, `P2`, `P1`, or `D1` for a major finding (`workflows/P5-verification.md`) |
@@ -164,7 +164,7 @@ Every P3–P6 worker writes this JSON to its assigned `result_path`. On Codex, i
 
 Phase verdicts map to statuses like this:
 
-- **P4:** `pass` → `completed`; `blocked` → `changes_requested`; `inconclusive` → `inconclusive`.
+- **P4:** `pass` → `completed`; `blocked` → `changes_requested`, or `needs_decision` when the user has to answer something first (`workflows/P4-review.md`, step 4); `inconclusive` → `inconclusive`.
 - **P5, P6:** `pass` → `completed`; `fail` → `changes_requested`.
 
 In a result file, `blocked` means the agent couldn't make progress, not that review findings block the merge.
@@ -198,6 +198,7 @@ A result that fails any check halts the router as `result_rejected`, and the run
 | Implementation handoff recorded | No PR yet | Starts P3 once `state.json` has a delivery record; until then it waits and says so |
 | P3 `completed`, first PR | — | Posts the PR, starts review round 1 |
 | P4 `changes_requested` | Rounds left in the cycle | Starts a P3 rework with the review artifacts |
+| P4 `needs_decision` with a `head` | — | Records the reviewed head and review, then halts. At the cap it halts as `review_cap` too |
 | P3 rework answering P4 | — | Starts the next round, giving it the previous review and the last reviewed head |
 | P4 `completed` | Reviewed head is the current code | Posts the pass. P5 starts once the verification handoff has auto scenarios; otherwise posts that P6 applies, or that sign-off is needed |
 | P4 `completed` | Code was pushed after the reviewed head | One incremental round for the gap |
@@ -229,7 +230,7 @@ Concurrency rules:
 
 | Halt | Typical umbrella move |
 |---|---|
-| `needs_decision` | Ask the user. If the answer leaves P3 nothing to do, finish it with `event complete` (below). Otherwise `event resume --note <decision> --request P3 --input <decision note>`, adding `--origin p4` or `--origin p5` if the run was a rework, so its push starts the right round |
+| `needs_decision` | Ask the user. If the answer leaves P3 nothing to do, finish it with `event complete` (below). Otherwise `event resume --note <decision> --request P3 --input <decision note>`, adding `--origin p4` or `--origin p5` if the run was a rework, so its push starts the right round. For a P4 run: `--request P3 --origin p4 --input <review> --input <decision note>` if code has to change or a blocker is open. Otherwise `--request P4 --grant review`, once any changed spec and handoff are recorded; the grant keeps the confirmation from using up a round |
 | `blocked`, `inconclusive` | A P5 or P6 `blocked` whose summary starts with `stage end:` is a planned hold: see Long holds in P5 and P6. Otherwise get what is missing. If the user supplied it and P3 has no work left (they opened the PR, or the branch already holds the commit), finish it with `event complete`. Otherwise resume with `--request` for the phase to rerun |
 | `review_cap`, `p5_rework_cap` | Escalate with each round's findings (`workflows/P4-review.md`, `SKILL.md`, Rework cap). If the user allows another attempt: `--grant review` or `--grant p5_rework`, plus `--request P3 --origin p4\|p5 --input <findings>` |
 | `route` (P2 or P1), `major_finding` (D1) | Needs the user, as the workflows describe. After a changed handoff, record it again, then resume |

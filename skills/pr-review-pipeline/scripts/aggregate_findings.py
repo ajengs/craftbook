@@ -4,9 +4,14 @@
 Usage:
     python aggregate_findings.py <dir-of-reviewer-json> \
         [--json-out aggregated.json] [--md-out findings.md] [--posts-out posts.json]
+        [--round N]
 
 --posts-out writes one PR comment per finding: the rendered finding without its
 Anchor line, plus the file and line to post it under.
+
+--round N (default 1) is the review round. From round 2 on, every finding needs an
+origin, the report says when earlier fixes caused most of the blockers, and
+--posts-out puts all findings that don't hold up the merge in one PR-level comment.
 
 Each *.json file in <dir> is one reviewer's response, matching the schema in
 references/reviewer-prompts.md. Files may contain a bare JSON object or a
@@ -48,19 +53,21 @@ ID_PREFIX = {"critical": "C", "high": "H", "medium": "M", "low": "L", "info": "I
 # that is the question a reader actually opens the document with. Two medium
 # findings can be a production blocker and a missing test; grouping them as peers
 # forces the reader to re-derive the distinction for every entry.
-ACTION_ORDER = ["blocks-merge", "verification", "non-blocking"]
+ACTION_ORDER = ["blocks-merge", "needs-decision", "verification", "non-blocking"]
 ACTION_RANK = {a: i for i, a in enumerate(ACTION_ORDER)}
 # Earlier rounds used these. "before-enablement" is gone because a feature being
 # switched off changes neither severity nor whether a finding blocks merge.
 ACTION_ALIASES = {"cleanup": "non-blocking", "before-enablement": "non-blocking"}
 ACTION_HEADING = {
     "blocks-merge": "🚫 Blocks merge",
+    "needs-decision": "❓ Decisions needed",
     "verification": "🧪 Verification gaps",
     "non-blocking": "💬 Non-blocking",
 }
 # Short phrases for the outcome line at the top of the document.
 ACTION_PHRASE = {
     "blocks-merge": "blocking merge",
+    "needs-decision": "needing a decision",
     "verification": "test/verification gaps",
     "non-blocking": "non-blocking",
 }
@@ -68,7 +75,18 @@ FIELD_ALIASES = {"description": "finding", "blast_radius": "impact", "suggestion
 RISK_FIELDS = ("conditions", "likelihood", "consequence", "propagation", "recovery", "fix_cost")
 COST_LEVELS = ("low", "medium", "high")
 # The work items: a reader acting on them needs to know when they are closed.
-DONE_WHEN_CLASSES = {"blocks-merge"}
+DONE_WHEN_CLASSES = {"blocks-merge", "needs-decision"}
+# Classes that keep the PR from merging until someone acts.
+HOLDS_MERGE = {"blocks-merge", "needs-decision"}
+# Where a finding in a later round came from. A round whose blockers mostly come
+# from earlier fixes says the approach is the problem, not the individual bugs.
+ORIGIN_LABEL = {
+    "new": "new",
+    "missed": "missed earlier",
+    "from-fix": "caused by an earlier fix",
+    "still-open": "still open",
+}
+MIN_BLOCKERS_FOR_TREND = 2
 
 # Phrases that signal an impact was written to satisfy the schema rather
 # than to describe a real scenario.
@@ -121,6 +139,7 @@ def load_reviewer(path: Path) -> dict:
         raise ValueError("budget_exceeded must be an array of strings")
     text_fields = ("severity", "category", "title", "finding", "impact", "ask", "ask_type",
                    "done_when", "cost_to_address", "merge_condition", "file", "code_snippet",
+                   "also_checked", "choice_evidence", "origin",
                    "action_class", "reviewer", *FIELD_ALIASES)
     for index, finding in enumerate(data["findings"], start=1):
         if not isinstance(finding, dict):
@@ -217,7 +236,7 @@ def dedupe(findings: list[dict]) -> tuple[list[dict], list[str]]:
                 + f" *Also raised by {reviewer}:* {drop_desc}"
             )
         for field in ("impact", "ask", "ask_type", "done_when", "cost_to_address",
-                      "merge_condition", "risk"):
+                      "merge_condition", "risk", "also_checked", "choice_evidence", "origin"):
             if not keep.get(field) and drop.get(field):
                 keep[field] = drop[field]
 
@@ -300,12 +319,46 @@ def check_assessment(findings: list[dict]) -> list[str]:
         action = finding.get("action_class")
         if action in DONE_WHEN_CLASSES and not (finding.get("done_when") or "").strip():
             warnings.append(f"'{title}' is {action} with no done_when — say what closes it.")
+        if action == "blocks-merge" and not (finding.get("also_checked") or "").strip():
+            warnings.append(
+                f"'{title}' has no also_checked — say where else the same problem was looked for."
+            )
+        if action == "needs-decision" and not (finding.get("choice_evidence") or "").strip():
+            warnings.append(
+                f"'{title}' is needs-decision with no choice_evidence — without written proof "
+                "that the behavior was chosen, class it as an ordinary finding."
+            )
         if (finding.get("merge_condition") or "").strip() and action != "blocks-merge":
             warnings.append(
                 f"'{title}' has a merge_condition but is {action} — a conditional merge "
                 "blocker must be classed blocks-merge."
             )
     return warnings
+
+
+def check_origins(findings: list[dict], round_number: int) -> list[str]:
+    """Normalize origins; from round 2 on, every finding needs one."""
+    warnings = []
+    for finding in findings:
+        origin = (finding.get("origin") or "").strip().lower()
+        finding["origin"] = origin if origin in ORIGIN_LABEL else None
+        if round_number > 1 and finding["origin"] is None:
+            warnings.append(
+                f"'{finding.get('title', '?')}' has origin {origin or 'missing'!r} — "
+                f"use {', '.join(ORIGIN_LABEL)}."
+            )
+    return warnings
+
+
+def fix_driven(findings: list[dict], round_number: int) -> tuple[int, int] | None:
+    """(caused by fixes, all blockers) when earlier fixes caused most of the blockers."""
+    if round_number < 2:
+        return None
+    blockers = [f for f in findings if f.get("action_class") == "blocks-merge"]
+    caused = sum(1 for f in blockers if f.get("origin") == "from-fix")
+    if len(blockers) >= MIN_BLOCKERS_FOR_TREND and caused * 2 > len(blockers):
+        return caused, len(blockers)
+    return None
 
 
 def default_action_class(finding: dict) -> str:
@@ -367,6 +420,8 @@ def assign_ids(findings: list[dict]) -> None:
 
 
 def blocks_merge_label(finding: dict) -> str:
+    if finding.get("action_class") == "needs-decision":
+        return "Until decided"
     if finding.get("action_class") != "blocks-merge":
         return "No"
     condition = (finding.get("merge_condition") or "").strip()
@@ -388,30 +443,45 @@ def render_finding(finding: dict, with_anchor: bool = True) -> str:
         f"**Blocks merge:** {blocks_merge_label(finding)}",
         f"**Ask type:** {(finding.get('ask_type') or '?').strip()}",
         f"**Cost to address:** {cost.capitalize() if cost else '?'}",
+        *([f"**Origin:** {ORIGIN_LABEL[finding['origin']].capitalize()}"] if finding.get("origin") else []),
     ])
     # On the PR the comment sits on the anchor itself, so repeating it is noise.
     head = [f"**Anchor:** {anchor(finding)}  "] if with_anchor else []
     parts = [f"### [{fid}] {title}", "", *head, meta]
     for label, field in (("Finding", "finding"), ("Impact", "impact"),
-                         ("Ask", "ask"), ("Done when", "done_when")):
+                         ("Proof it was chosen", "choice_evidence"), ("Ask", "ask"),
+                         ("Also checked", "also_checked"), ("Done when", "done_when")):
         value = (finding.get(field) or "").strip()
         if value:
             parts += ["", f"**{label}:** {value}"]
     return "\n".join(parts)
 
 
-def render_posts(findings: list[dict]) -> list[dict]:
-    return [
+def render_posts(findings: list[dict], round_number: int = 1) -> list[dict]:
+    grouped = [f for f in findings if f.get("action_class") not in HOLDS_MERGE] if round_number > 1 else []
+    single = [f for f in findings if f not in grouped]
+    posts = [
         {
             "id": f["display_id"],
             "title": f.get("title", "(untitled)"),
             "file": (f.get("file") or "").replace("\\", "/") or None,
             "line": f.get("line"),
-            "blocks_merge": f.get("action_class") == "blocks-merge",
+            "blocks_merge": f.get("action_class") in HOLDS_MERGE,
             "body": render_finding(f, with_anchor=False),
         }
-        for f in findings
+        for f in single
     ]
+    if grouped:
+        title = f"Round {round_number}: findings that don't block the merge"
+        posts.append({
+            "id": ", ".join(f["display_id"] for f in grouped),
+            "title": title,
+            "file": None,
+            "line": None,
+            "blocks_merge": False,
+            "body": "\n\n---\n\n".join([f"## {title}", *(render_finding(f) for f in grouped)]),
+        })
+    return posts
 
 
 def render_index(findings: list[dict]) -> str:
@@ -446,13 +516,13 @@ def render_outcome(findings: list[dict], incomplete: bool = False) -> str:
         return "Review incomplete · no findings in usable reviewer outputs" if incomplete else "No findings."
     if incomplete:
         clauses.insert(0, "Review incomplete")
-    elif not by_class.get("blocks-merge"):
+    elif not any(by_class.get(action) for action in HOLDS_MERGE):
         clauses.append("nothing blocking merge")
     return " · ".join(clauses)
 
 
 def render(findings: list[dict], summaries: list[tuple], budgets: list[tuple],
-           skipped_reviewers: dict[str, str] | None = None) -> str:
+           skipped_reviewers: dict[str, str] | None = None, round_number: int = 1) -> str:
     counts = {s: 0 for s in SEVERITY_ORDER}
     for finding in findings:
         severity = finding.get("severity", "info")
@@ -460,6 +530,12 @@ def render(findings: list[dict], summaries: list[tuple], budgets: list[tuple],
             counts[severity] += 1
 
     out: list[str] = [render_outcome(findings, incomplete=bool(skipped_reviewers)), ""]
+
+    trend = fix_driven(findings, round_number)
+    if trend:
+        out.append(f"> ⚠️ **Earlier fixes caused {trend[0]} of the {trend[1]} blockers in this round.** "
+                   "Decide whether to keep patching or change the approach before another round.")
+        out.append("")
 
     if skipped_reviewers:
         out.append("> ⚠️ **Missing reviewer coverage**")
@@ -515,7 +591,10 @@ def main() -> int:
     parser.add_argument("--json-out", help="Where to write aggregated.json")
     parser.add_argument("--md-out", help="Where to write the rendered findings body")
     parser.add_argument("--posts-out", help="Where to write one PR comment per finding")
+    parser.add_argument("--round", type=int, default=1, help="Review round, 1 for the first review")
     args = parser.parse_args()
+    if args.round < 1:
+        parser.error("--round must be 1 or more")
 
     input_dir = Path(args.input_dir).resolve()
     output_paths = {Path(path).resolve() for path in (args.json_out, args.md_out, args.posts_out)
@@ -558,11 +637,11 @@ def main() -> int:
     merged, dup_warnings = dedupe(all_findings)
     impact_warnings = check_impact(merged)
     class_warnings = apply_action_classes(merged)
-    assessment_warnings = check_assessment(merged)
+    assessment_warnings = check_assessment(merged) + check_origins(merged, args.round)
     merged = sort_findings(merged)
     assign_ids(merged)
 
-    body = render(merged, summaries, budgets, skipped_reviewers)
+    body = render(merged, summaries, budgets, skipped_reviewers, args.round)
 
     if args.md_out:
         Path(args.md_out).write_text(body, encoding="utf-8")
@@ -570,14 +649,18 @@ def main() -> int:
         print(body)
     if args.posts_out:
         Path(args.posts_out).write_text(
-            json.dumps(render_posts(merged), indent=2, ensure_ascii=False), encoding="utf-8"
+            json.dumps(render_posts(merged, args.round), indent=2, ensure_ascii=False), encoding="utf-8"
         )
 
     counts = {s: sum(1 for f in merged if f["severity"] == s) for s in SEVERITY_ORDER}
     action_counts = {
         a: sum(1 for f in merged if f["action_class"] == a) for a in ACTION_ORDER
     }
+    trend = fix_driven(merged, args.round)
     payload = {
+        "round": args.round,
+        "origin_counts": {o: sum(1 for f in merged if f["origin"] == o) for o in ORIGIN_LABEL},
+        "blockers_mostly_from_fixes": trend is not None,
         "reviewers": reviewers,
         "skipped_reviewers": skipped_reviewers,
         "reviewer_summaries": dict(summaries),

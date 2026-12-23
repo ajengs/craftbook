@@ -18,6 +18,7 @@ These are **boundaries**, not a second workflow. Applies wherever relevant acros
 
 - During P2, work **with** the user to decide the current/target design and record material choices.
 - In P3, **every newly discovered design decision** must be escalated to the user before continuing affected work. State the question, meaningful options, trade-offs, and recommendation. Continue genuinely independent work if safe.
+- **A large fix is a design decision, even when it answers a review or test finding.** A fix is large when it adds stored state, a table or queue, a background job, a processing step, or another place where work can sit. Pause before building it. Give the user the large fix beside the smallest one that removes the risk, and beside accepting the risk where the policy allows that, with what each leaves unsolved and what each adds to maintain. If the user picks the large one, update the specs and any affected verification contract through P2 before the code.
 - Routine implementation choices already authorized by the design do **not** count as new design decisions. A review finding that exposes a design ambiguity goes back to the user rather than becoming a reviewer-imposed redesign.
 
 ## Scope and proportionality

@@ -43,5 +43,6 @@ The ask has to be proportional to the risk. Compare `fix_cost` with what the ris
 - **Expensive fix, high risk:** still ask for the fix, and name the smallest version that removes the risk.
 - **Expensive fix, contained risk:** ask for documentation, a guard, a log line or an explicit acceptance instead, and say why the full fix isn't worth owning.
 - **A fix that opens a new failure mode** (a new lock, a retry loop, a second source of truth): name that failure mode in the ask. Don't trade a rare known bug for a new unknown one.
+- **A fix that adds stored state, a table or queue, a background job or a processing step** is a design change. Its `cost_to_address` is `high`. Name the smallest alternative that removes the risk, so whoever decides sees both.
 
 `cost_to_address` is `low` (a few lines, no new moving parts), `medium` (a real change or a new test harness, contained in one area) or `high` (a design change, new state, or something we'd have to operate).

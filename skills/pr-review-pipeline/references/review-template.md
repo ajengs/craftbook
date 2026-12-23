@@ -22,15 +22,16 @@ Reviewed commit: `{{HEAD_SHA}}` · Scope: {{full, or incremental since `{{PREVIO
 > {{RATIONALE}}
 >
 > {{IF blocking IDs:}}**Before merge:** [C1] short reason · [H2] short reason{{END IF}}
+> {{IF decision IDs:}}**Decisions needed:** [M3] the question in a few words{{END IF}}
 > {{IF enablement IDs:}}**Before production enablement:** [M1] short reason · [M2] short reason{{END IF}}
 
-{{IF the diff was truncated: one line saying so and where}}
+{{IF the PR was split into areas, or anything wasn't covered: the coverage table}}
 
 ## What this PR does
 
 {{PR_CHANGE_SUMMARY}}
 
-<<< findings.md, verbatim: outcome line, findings index, findings grouped by blocks merge / verification gaps / non-blocking, metadata block >>>
+<<< findings.md, verbatim: outcome line, findings index, findings grouped by blocks merge / decisions needed / verification gaps / non-blocking, metadata block >>>
 ```
 
 Header fields:
@@ -42,6 +43,8 @@ Header fields:
 - The task is the PR's linked work item, or failing that the ticket ID in the title or branch name, with its tracker link. Leave the segment out when there is none. Don't guess a link you can't confirm.
 
 `ONE_LINE_STATE` is one sentence: what changed since any previous review, and whether earlier findings are resolved. `OUTCOME_LINE` comes from the script. `RATIONALE` is two or three sentences citing finding IDs. The **Before production enablement** line lists switch-on prerequisites: non-blocking findings whose ask is a task outside the code (a runbook rule, a config or data check, monitoring). Leave it out when there are none. Never list a code fix there.
+
+The coverage table has one row per area: `Area | Files | Covered`, where Covered is `Yes`, `Partly (what's missing)` or `No (why)`. Generated, vendored and lock files that were skipped get one row together.
 
 Example opening:
 
@@ -73,12 +76,15 @@ What each part carries:
 - **Title:** the defect in plain words, 60 characters at most. It says what goes wrong, not which method it's in.
 - **Anchor:** the one place a reader should open first.
 - **Severity:** from `references/severity.md`.
-- **Blocks merge:** `Yes` (blocks-merge), `Conditional (<condition>)` (blocks-merge until a check clears it), or `No`.
+- **Blocks merge:** `Yes` (blocks-merge), `Conditional (<condition>)` (blocks-merge until a check clears it), `Until decided` (needs-decision), or `No`.
 - **Ask type:** what kind of response is wanted: `Code`, `Test`, `Docs`, `Confirm` (a decision the author makes), `Check` (something to look at before deciding). Combine when it really is both: `Check / code if affected`.
 - **Cost to address:** `Low`, `Medium` or `High`, from the `fix_cost` assessment.
+- **Origin:** later rounds only: `New`, `Missed earlier`, `Caused by an earlier fix` or `Still open`.
 - **Finding:** what is wrong and the mechanism. Two or three sentences.
 - **Impact:** what happens in production, how often and to whom. One or two sentences.
+- **Proof it was chosen:** decisions only. The written record that this behavior was picked on purpose, its date, and the date of the requirement it contradicts.
 - **Ask:** the smallest change that removes the risk. Name a cheaper alternative only when it's a real option.
+- **Also checked:** other places searched for the same problem, and which have it. The next round checks each of them.
 - **Done when:** the observable condition that closes the finding, usually a test or a documented decision.
 
 The six-question risk assessment behind each severity stays in `aggregated.json`, not in the document.
@@ -98,8 +104,8 @@ The six-question risk assessment behind each severity stays in `aggregated.json`
 | Verdict | Criteria |
 |---|---|
 | ✅ **Approve** | No findings. |
-| 💬 **Approve with suggestions** | Nothing blocks merge, but there are findings the author should act on or explicitly accept, verification gaps included. Severity doesn't move a PR out of this row: a high that doesn't block merge lands here too. |
-| ⏳ **Wait for author** | At least one blocks-merge finding, conditional ones included. |
+| 💬 **Approve with suggestions** | Nothing blocks merge or needs a decision, but there are findings the author should act on or explicitly accept, verification gaps included. Severity doesn't move a PR out of this row: a high that doesn't block merge lands here too. |
+| ⏳ **Wait for author** | At least one blocks-merge finding, conditional ones included, or at least one open decision. |
 | ❌ **Reject** | A fundamental design flaw, a data-safety risk (loss or corruption possible), a required migration that is missing, or a violation of core architecture principles. |
 
 The label follows the findings' action classes, not their severity, so it always matches the vote step 10 would cast: Approve ↔ Approved, Approve with suggestions ↔ Approved with suggestions, Wait for author ↔ Waiting for author. Reject has no row in the vote table: ask the user how to vote.

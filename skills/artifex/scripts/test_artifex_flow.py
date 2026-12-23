@@ -514,6 +514,37 @@ class ExceptionTests(unittest.TestCase):
         sim.result(again["run_id"], head=sha(1), push="initial")
         self.assertEqual(sim.spawned()[0]["phase"], "P4")
 
+    def test_review_needing_a_decision_halts_and_the_next_round_is_incremental(self):
+        sim = Sim()
+        p3, = sim.spawned()
+        sim.result(p3["run_id"], head=sha(1), push="initial")
+        p4, = sim.spawned()
+        sim.result(p4["run_id"], "needs_decision", head=sha(1), question="Amend the spec or revert?")
+        halted, = sim.step()
+        self.assertEqual([r["kind"] for r in halted["reasons"]], ["needs_decision"])
+        sim.apply({"type": "resume", "note": "revert", "request": "P3", "origin": "p4", "inputs": ["review.md"]})
+        rework, = sim.spawned()
+        self.assertEqual(rework["phase"], "P3")
+        sim.result(rework["run_id"], head=sha(2))
+        again, = sim.spawned()
+        self.assertEqual((again["phase"], again["round"]), ("P4", 2))
+        self.assertEqual(again["inputs"]["last_reviewed_head"], sha(1))
+        self.assertEqual(again["inputs"]["previous_review"], [f"{p4['run_id']}.md"])
+
+    def test_review_needing_a_decision_at_the_cap_also_reports_the_cap(self):
+        sim = Sim()
+        p3, = sim.spawned()
+        sim.result(p3["run_id"], head=sha(1), push="initial")
+        for n in (1, 2):
+            p4, = sim.spawned()
+            sim.result(p4["run_id"], "changes_requested", head=sha(n))
+            rework, = sim.spawned()
+            sim.result(rework["run_id"], head=sha(n + 1))
+        p4, = sim.spawned()
+        sim.result(p4["run_id"], "needs_decision", head=sha(3), question="Keep patching?")
+        halted, = sim.step()
+        self.assertEqual([r["kind"] for r in halted["reasons"]], ["needs_decision", "review_cap"])
+
     def test_validation_problems_halt_and_keep_the_run_for_resubmission(self):
         sim = Sim()
         p3, = sim.spawned()
@@ -636,6 +667,16 @@ class ShapeTests(unittest.TestCase):
 
     def test_valid_pass_has_no_problems(self):
         self.assertEqual(self.check(status="completed", scenarios={"V1": "pass"}), [])
+
+    def test_review_needing_a_decision_checks_the_head_and_artifacts_it_names(self):
+        def check(**env):
+            envelope = {"run_id": "M1-P4-1", "phase": "P4", "status": "needs_decision", "question": "Which?", **env}
+            return af.check_shape(self.sim.state, {"phase": "P4"}, envelope, self.mdir)
+        self.assertEqual(check(), [])
+        self.assertEqual(check(head=sha(1), artifacts=["report.md"]), [])
+        problems = check(head=sha(7), artifacts=["nope.md"])
+        self.assertTrue(any("not a head" in p for p in problems), problems)
+        self.assertTrue(any("nope.md" in p for p in problems), problems)
 
 
 class FrontmatterTests(unittest.TestCase):
