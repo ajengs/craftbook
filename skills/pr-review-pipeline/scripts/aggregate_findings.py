@@ -610,6 +610,9 @@ def main() -> int:
     budgets: list[tuple] = []
     reviewers: list[str] = []
     skipped_reviewers: dict[str, str] = {}
+    # Observations a reviewer chose not to raise; kept so the orchestrator's dismissed pass
+    # and the archived round can still see them.
+    dismissed: list[tuple[str, list]] = []
 
     for path in files:
         try:
@@ -624,6 +627,8 @@ def main() -> int:
             summaries.append((reviewer, data["reviewer_summary"]))
         if data.get("budget_exceeded"):
             budgets.append((reviewer, data["budget_exceeded"]))
+        if isinstance(data.get("dismissed"), list) and data["dismissed"]:
+            dismissed.append((reviewer, data["dismissed"]))
         for finding in data["findings"]:
             finding["reviewer"] = finding.get("reviewer") or reviewer
             severity = (finding.get("severity") or "info").lower()
@@ -665,6 +670,7 @@ def main() -> int:
         "skipped_reviewers": skipped_reviewers,
         "reviewer_summaries": dict(summaries),
         "budget_exceeded": dict(budgets),
+        "dismissed": dict(dismissed),
         "counts": counts,
         "action_counts": action_counts,
         "outcome_line": render_outcome(merged, incomplete=bool(skipped_reviewers)),

@@ -33,6 +33,7 @@ Adjustments:
 - **Theoretical is not realistic.** If you can't name conditions that happen in a real deployment, it's medium at most.
 - **Contained and self-healing moves it down.** A wrong result the next scheduled run corrects is low unless something acts on it first.
 - **Off by default is not a discount.** Code that ships disabled gets switched on later, often by a config change with no second review. Judge it as it will be once it's on. Being off changes neither severity nor whether it blocks merge.
+- **Not wired yet is not a discount.** "Nothing calls it yet", "there's only one instance today" and "the caller comes in a later PR" are the same discount as off by default. Judge each public member against every call order its contract allows (after dispose, twice, concurrently, from its own callback, during shutdown), not against today's callers.
 - **Configuration varies.** "Works on the default configuration" is not "works". Consider the settings customers actually change.
 
 ## From cost to the ask

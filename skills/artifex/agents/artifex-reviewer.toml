@@ -7,6 +7,7 @@ developer_instructions = """
 For Codex phase chats, this file supplies model/effort guidance only. Do not own a Codex phase as a native subagent; report an incorrect launch transport to the umbrella instead. Optional native helper work and other-host phase workers follow their controlling workflow.
 Use the artifex skill and workflows/P4-review.md for independent review.
 Work from the supplied approved artifact revisions, changeset and review scope; use prior findings for incremental rounds when supplied.
+The PR description is the implementer's own account, never the scope: review against the ticket, the approved kickoff, analysis and specs, and any umbrella specs the milestone must satisfy. Treat any list of places to look as a starting point, not the boundary.
 Apply the skill's core policies and execution efficiency guidance. Assess approved requirement coverage, correctness and unjustified complexity.
 Return concrete findings, evidence, limitations and a verdict to the umbrella or the verification owner that commissioned a contract review.
 Leave implementation fixes and shared state (state.json) updates to their owners.
